@@ -1,0 +1,765 @@
+"""Unit tests for server.py classification, squawk/emergency parsing, leave_hint fallback, and CSP.
+Run: python3 tests/server.test.py"""
+import importlib.util, json, os, sys, tempfile, time, unittest
+from pathlib import Path
+
+os.environ.setdefault("HOME_LAT", "33.0200")
+os.environ.setdefault("HOME_LON", "-96.8200")
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="overhead-test-"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import server as S
+import routes as R
+
+_ds_path = Path(__file__).resolve().parent.parent / "host" / "drive_sync.py"
+drive_sync = None
+if _ds_path.is_file():
+    _ds_spec = importlib.util.spec_from_file_location("drive_sync", _ds_path)
+    drive_sync = importlib.util.module_from_spec(_ds_spec)
+    _ds_spec.loader.exec_module(drive_sync)
+
+
+class ServerTests(unittest.TestCase):
+    def test_classify_kind(self):
+        self.assertEqual(S.classify_kind("A7", "B407", "N123HP", "N123HP"), "heli")
+        self.assertEqual(S.classify_kind("", "R44", "N440AB", "N440AB"), "heli")
+        self.assertEqual(S.classify_kind("A5", "B77W", "UAE221", "A6-EWH"), "heavy")
+        self.assertEqual(S.classify_kind("", "A388", "UAE221", ""), "heavy")
+        self.assertEqual(S.classify_kind("A1", "C172", "N703CX", "N703CX"), "ga")
+        self.assertEqual(S.classify_kind("A3", "B738", "AAL1234", "N123AA"), "jet")
+
+    def test_norm_ac_metadata_and_emergency(self):
+        ac = S.norm_ac({
+            "hex": "a1b2c3", "flight": "UAE221 ", "r": "A6-EWH", "t": "B77W",
+            "category": "A5", "squawk": "7700", "lat": 33.1, "lon": -96.9,
+            "alt_baro": 6200, "gs": 240, "track": 215, "baro_rate": -900,
+        })
+        self.assertEqual(ac["kind"], "heavy")
+        self.assertEqual(ac["category"], "A5")
+        self.assertEqual(ac["squawk"], "7700")
+        self.assertEqual(ac["emergency"], "emergency")
+        self.assertTrue(ac["landing_dfw"])
+
+        normal = S.norm_ac({
+            "hex": "abc123", "flight": "N123AB", "r": "N123AB", "t": "C172",
+            "category": "A1", "squawk": "1200", "lat": 33.2, "lon": -96.7,
+            "alt_baro": 2500, "gs": 105, "track": 90, "baro_rate": 0,
+        })
+        self.assertEqual(normal["kind"], "ga")
+        self.assertEqual(normal["emergency"], "")
+
+    def test_leave_hint_uses_matched_callsign_for_tail_watch(self):
+        S.drive.update(source="waze", tolls=25.0, no_tolls=35.0, plain=None, updated=1e12)
+        item = {"id": "12345678", "query": "A6EWH", "label": "Friend"}
+        hit = {"callsign": "UAE221", "ground": False, "eta_min": 20}
+        hint = S.leave_hint(item, hit, "tolls")
+        self.assertTrue(hint["intl"])
+        self.assertEqual(hint["terminal"], "D")
+        self.assertEqual(hint["buffer_min"], 60)
+        self.assertEqual(hint["drive_min"], 25)
+        self.assertEqual(hint["leave_in_min"], 55)
+
+    def test_csp_allows_google_fonts(self):
+        self.assertIn("https://fonts.googleapis.com", S.CSP)
+        self.assertIn("https://fonts.gstatic.com", S.CSP)
+
+    def test_cross_track_clamped(self):
+        # Coincident & extreme points should never raise math domain errors
+        a = {"lat": 33.0, "lon": -97.0}
+        b = {"lat": 33.0, "lon": -97.0}
+        self.assertIsNotNone(R._cross_track_mi(33.0, -97.0, a, b))
+        self.assertIsNotNone(R._cross_track_mi(-33.0, 83.0, a, {"lat": 34.0, "lon": -97.0}))
+
+    def test_overhead_pass_tracking_dedup_and_expiry(self):
+        S.overhead_log.clear()
+        t0 = 1_700_000_000.0
+        far = S.norm_ac({"hex": "FAR001", "flight": "AAL999", "lat": 33.4, "lon": -96.82, "alt_baro": 10000, "gs": 300, "track": 180})
+        gnd = S.norm_ac({"hex": "GND001", "flight": "N111GG", "lat": 33.02, "lon": -96.82, "alt_baro": "ground", "gs": 10, "track": 90})
+        near1 = S.norm_ac({"hex": "OVR001", "flight": "N407TX", "r": "N407TX", "t": "B407", "category": "A7",
+                           "lat": 33.04, "lon": -96.82, "alt_baro": 2000, "gs": 115, "track": 180, "baro_rate": 0})
+        S.record_overhead({far["hex"]: far, gnd["hex"]: gnd, near1["hex"]: near1}, t0)
+        self.assertEqual(len(S.overhead_log), 1)
+        self.assertEqual(S.overhead_log[0]["hex"], "OVR001")
+        d1 = S.overhead_log[0]["min_d_mi"]
+
+        # Same plane gets closer 20s later -> updates in place, no duplicate
+        near2 = S.norm_ac({"hex": "OVR001", "flight": "N407TX", "r": "N407TX", "t": "B407", "category": "A7",
+                           "lat": 33.021, "lon": -96.8200, "alt_baro": 2000, "gs": 115, "track": 180, "baro_rate": 0})
+        S.record_overhead({near2["hex"]: near2}, t0 + 20)
+        self.assertEqual(len(S.overhead_log), 1)
+        self.assertLess(S.overhead_log[0]["min_d_mi"], d1)
+        self.assertGreater(S.overhead_log[0]["max_el_deg"], 45)
+
+        # Public view when still active overhead vs after leaving area
+        pub_active = S.recent_overhead_public({near2["hex"]: near2}, set(), t0 + 25)
+        self.assertTrue(pub_active[0]["active"])
+        self.assertTrue(pub_active[0]["live"])
+        pub_gone = S.recent_overhead_public({}, set(), t0 + 60)
+        self.assertFalse(pub_gone[0]["active"])
+        self.assertFalse(pub_gone[0]["live"])
+
+        # Same plane returns 10 minutes later -> separate pass entry
+        S.record_overhead({near2["hex"]: near2}, t0 + 620)
+        self.assertEqual(len(S.overhead_log), 2)
+
+        # Expiry after OVERHEAD_TTL_SEC
+        S.record_overhead({}, t0 + S.OVERHEAD_TTL_SEC + 700)
+        self.assertEqual(len(S.overhead_log), 0)
+
+    def test_route_cache_prunes_expired_and_caps_size(self):
+        orig_max = S.ROUTE_MEM_MAX
+        try:
+            S.ROUTE_MEM_MAX = 3
+            with S.route_lock:
+                S.route_mem.clear()
+                now = 1_700_000_000.0
+                S.route_mem["OLD_MISS"] = {"t": now - R.TTL_MISS - 10, "data": None}
+                S.route_mem["OLD_HIT"] = {"t": now - R.TTL_HIT - 10, "data": {"short": "A→B"}}
+                S.route_mem["FRESH1"] = {"t": now - 50, "data": {"short": "A→B"}}
+                S.route_mem["FRESH2"] = {"t": now - 40, "data": {"short": "C→D"}}
+                S.route_mem["FRESH3"] = {"t": now - 30, "data": {"short": "E→F"}}
+                S.route_mem["FRESH4"] = {"t": now - 10, "data": {"short": "G→H"}}
+            S.prune_route_cache(now)
+            self.assertNotIn("OLD_MISS", S.route_mem)
+            self.assertNotIn("OLD_HIT", S.route_mem)
+            self.assertEqual(len(S.route_mem), 3)
+            self.assertNotIn("FRESH1", S.route_mem)  # oldest fresh evicted to honor cap
+            self.assertIn("FRESH4", S.route_mem)
+        finally:
+            S.ROUTE_MEM_MAX = orig_max
+            with S.route_lock:
+                S.route_mem.clear()
+
+    def test_settings_and_watch_cached_in_memory(self):
+        S.save_settings({"rot": 45.0, "toll_pref": "no_tolls"})
+        self.assertEqual(S.load_settings(), {"rot": 45.0, "toll_pref": "no_tolls"})
+        S.save_watch([{"id": "11112222", "query": "EK221", "label": "Mom", "added": 1}])
+        got = S.load_watch()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["query"], "EK221")
+        # Mutating returned copy does not corrupt internal cache
+        got[0]["query"] = "MUTATED"
+        self.assertEqual(S.load_watch()[0]["query"], "EK221")
+
+    @unittest.skipIf(drive_sync is None, "legacy host/drive_sync.py not present")
+    def test_drive_sync_skips_overwrite_when_both_sensors_fail(self):
+        tmp_dir = Path(tempfile.mkdtemp(prefix="drive-sync-test-"))
+        out_file = tmp_dir / "drive.json"
+        good = {"updated": 1000.0, "tolls": 22.5, "no_tolls": 31.0}
+        self.assertTrue(drive_sync.write_drive(out_file, good))
+        self.assertEqual(json.loads(out_file.read_text("utf-8")), good)
+
+        # Transient HA outage: both sensors None -> must NOT overwrite good drive.json
+        bad = {"updated": 1200.0, "tolls": None, "no_tolls": None}
+        self.assertFalse(drive_sync.write_drive(out_file, bad))
+        self.assertEqual(json.loads(out_file.read_text("utf-8")), good)
+
+        # Partial reading (one sensor live) -> allowed to update
+        partial = {"updated": 1300.0, "tolls": 25.0, "no_tolls": None}
+        self.assertTrue(drive_sync.write_drive(out_file, partial))
+        self.assertEqual(json.loads(out_file.read_text("utf-8")), partial)
+
+    def test_build_track_returns_full_trail_and_route_pts(self):
+        from collections import deque
+        now = 1_700_000_000.0
+        ac = S.norm_ac({
+            "hex": "8964A1", "flight": "UAE221", "r": "A6-EWH", "t": "B77W",
+            "lat": 33.11, "lon": -96.88, "alt_baro": 7800, "gs": 255, "track": 222,
+        })
+        dq = deque(maxlen=360)
+        for i in range(45):
+            dq.append((33.3 - i * 0.004, -96.6 - i * 0.006, now - (45 - i) * 5, 18000 - i * 200))
+        with S.lock:
+            S.cache["aircraft"]["8964A1"] = ac
+            S.trails["8964A1"] = dq
+        with S.route_lock:
+            S.route_mem["UAE221"] = {
+                "t": S.time.time(),
+                "data": R.format_route([
+                    {"code": "DXB", "name": "Dubai International", "city": "Dubai", "lat": 25.2528, "lon": 55.3644},
+                    {"code": "DFW", "name": "Dallas/Fort Worth", "city": "Dallas-Fort Worth", "lat": 32.8998, "lon": -97.0403},
+                ], True, "adsb.lol"),
+            }
+        try:
+            tr = S.build_track("8964a1")
+            self.assertEqual(tr["hex"], "8964A1")
+            self.assertEqual(len(tr["trail"]), 45)  # full recorded track, not capped at 30
+            self.assertEqual(len(tr["route_pts"]), 2)
+            self.assertEqual(tr["route_pts"][0]["code"], "DXB")
+            self.assertEqual(tr["route_pts"][1]["code"], "DFW")
+        finally:
+            with S.lock:
+                S.cache["aircraft"].pop("8964A1", None)
+                S.trails.pop("8964A1", None)
+            with S.route_lock:
+                S.route_mem.pop("UAE221", None)
+
+
+class DriveSourceTests(unittest.TestCase):
+    """In-app drive time source: config validation, secret redaction, keep-last-good and persistence."""
+
+    def setUp(self):
+        S.DRIVE_CONFIG_FILE.unlink(missing_ok=True)
+        S._drive_config_cache.update(sig=None, data=None)
+        S.drive.update(provider="none", source=None, traffic=False, tolls=None, no_tolls=None, plain=None,
+                       updated=None, last_attempt=None, last_error=None)
+
+    def ha_cfg(self, **kw):
+        d = {"provider": "home_assistant", "ha": {"url": "http://ha.example:8123/", "token": "SECRETTOKEN.abc_def-1234wxyz"}}
+        d.update(kw)
+        return S.normalize_drive_config(d, S.drive_config_defaults())
+
+    def test_default_is_off_and_hides_drive(self):
+        cfg = S.load_drive_config()
+        self.assertEqual(cfg["provider"], "none")
+        self.assertEqual(cfg["origin"], {"lat": S.HOME_LAT, "lon": S.HOME_LON})
+        S.drive_tick(cfg, now=1000.0)
+        self.assertIsNone(S.drive_public("tolls", now=1000.0)["use_min"])
+
+    def test_validation_rejects_bad_input(self):
+        base = S.drive_config_defaults()
+        bad = [
+            {"provider": "evil"},
+            {"provider": "home_assistant", "ha": {"url": "ftp://ha:8123", "token": "x" * 20}},
+            {"provider": "home_assistant", "ha": {"url": "http://user:pw@ha:8123", "token": "x" * 20}},
+            {"provider": "home_assistant", "ha": {"url": "http://ha:8123"}},           # no token
+            {"ha": {"tolls_entity": "sensor.ok; rm -rf /"}},
+            {"ha": {"token": "has spaces in it!!"}},
+            {"provider": "tomtom"},                                                      # no key
+            {"tomtom": {"key": "short"}},
+            {"interval_min": 0}, {"interval_min": 61}, {"interval_min": "abc"},
+            {"origin": {"lat": 91, "lon": 0}}, {"dest": {"lat": "nan", "lon": 0}},
+        ]
+        for d in bad:
+            with self.assertRaises((ValueError, TypeError, KeyError), msg=str(d)):
+                S.normalize_drive_config(d, base)
+        cfg = self.ha_cfg()
+        self.assertEqual(cfg["ha"]["url"], "http://ha.example:8123")
+
+    def test_blank_secret_keeps_saved_value_and_clear_removes_it(self):
+        cfg = self.ha_cfg()
+        again = S.normalize_drive_config({"provider": "home_assistant", "ha": {"url": "https://ha2", "token": ""}}, cfg)
+        self.assertEqual(again["ha"]["token"], cfg["ha"]["token"])
+        self.assertEqual(again["ha"]["url"], "https://ha2")
+        off = S.normalize_drive_config({"provider": "none", "ha": {"clear_token": True}}, again)
+        self.assertEqual(off["ha"]["token"], "")
+
+    def test_public_config_never_returns_secrets(self):
+        cfg = self.ha_cfg()
+        cfg["tomtom"]["key"] = "ABCDEFGHIJKLMNOPqrst1234"
+        pub = S.drive_config_public(cfg)
+        blob = json.dumps(pub)
+        self.assertNotIn(cfg["ha"]["token"], blob)
+        self.assertNotIn(cfg["tomtom"]["key"], blob)
+        self.assertNotIn("SECRETTOKEN", blob)
+        self.assertTrue(pub["ha"]["token_set"])
+        self.assertEqual(pub["ha"]["token_last4"], "wxyz")
+        self.assertTrue(pub["tomtom"]["key_set"])
+        self.assertNotIn("token", pub["ha"])
+        self.assertNotIn("key", pub["tomtom"])
+
+    def test_config_persists_with_0600_and_reloads(self):
+        cfg = self.ha_cfg(interval_min=7)
+        S.save_drive_config(cfg)
+        self.assertEqual(os.stat(S.DRIVE_CONFIG_FILE).st_mode & 0o777, 0o600)
+        S._drive_config_cache.update(sig=None, data=None)
+        again = S.load_drive_config()
+        self.assertEqual(again["provider"], "home_assistant")
+        self.assertEqual(again["interval_min"], 7)
+        self.assertEqual(again["ha"]["token"], cfg["ha"]["token"])
+        S.DRIVE_CONFIG_FILE.write_text("{not json", "utf-8")
+        self.assertEqual(S.load_drive_config()["provider"], "none")   # corrupt file -> off, no crash
+
+    def test_parse_ha_and_tomtom(self):
+        self.assertEqual(S.parse_ha_state({"state": "34", "attributes": {"unit_of_measurement": "min"}}), 34.0)
+        self.assertIsNone(S.parse_ha_state({"state": "unavailable"}))
+        self.assertEqual(S.parse_ha_state({"state": "1800", "attributes": {"unit_of_measurement": "s"}}), 30.0)
+        with self.assertRaises(ValueError):
+            S.parse_ha_state({"state": "abc"})
+        with self.assertRaises(S.DriveError):
+            S.parse_ha_state({"state": "-5"})
+        self.assertEqual(S.parse_tomtom({"routes": [{"summary": {"travelTimeInSeconds": 2040}}]}), 34.0)
+        with self.assertRaises(Exception):
+            S.parse_tomtom({"routes": []})
+
+    def test_ha_fetch_sends_token_only_as_header(self):
+        cfg = self.ha_cfg()
+        calls = []
+
+        def fake_get(url, headers=None):
+            calls.append((url, headers))
+            return {"state": "34" if url.endswith("_tolls") and "no_tolls" not in url else "46"}
+        self.assertTrue(S.drive_tick(cfg, now=5000.0, get=fake_get))
+        self.assertEqual(len(calls), 2)
+        for url, headers in calls:
+            self.assertNotIn(cfg["ha"]["token"], url)
+            self.assertEqual(headers["Authorization"], "Bearer " + cfg["ha"]["token"])
+        pub = S.drive_public("no_tolls", now=5010.0)
+        self.assertEqual((pub["tolls_min"], pub["no_tolls_min"], pub["use_min"]), (34, 46, 46))
+        self.assertTrue(pub["traffic"])
+        self.assertEqual(pub["source"], "home_assistant")
+
+    def test_failure_keeps_last_good_values_and_redacts_error(self):
+        cfg = S.normalize_drive_config({"provider": "tomtom", "tomtom": {"key": "KEYKEYKEYKEYKEY12345"}},
+                                       S.drive_config_defaults())
+        good = lambda url, headers=None: {"routes": [{"summary": {"travelTimeInSeconds": 1800 if "avoid" not in url else 2400}}]}
+        self.assertTrue(S.drive_tick(cfg, now=10_000.0, get=good, active_since=10_000.0))
+        self.assertEqual((S.drive["tolls"], S.drive["no_tolls"]), (30.0, 40.0))
+
+        def boom(url, headers=None):
+            raise S.DriveError("failed calling " + url)    # error text includes the key-bearing URL
+        later = 10_000.0 + cfg["interval_min"] * 60 + 1
+        self.assertFalse(S.drive_tick(cfg, now=later, get=boom, active_since=later))
+        self.assertEqual((S.drive["tolls"], S.drive["no_tolls"]), (30.0, 40.0))   # kept
+        self.assertEqual(S.drive["updated"], 10_000.0)
+        self.assertIn("***", S.drive["last_error"])
+        self.assertNotIn("KEYKEYKEYKEYKEY12345", S.drive["last_error"])
+        self.assertNotIn("KEYKEYKEYKEYKEY12345", json.dumps(S.drive_status()))
+        self.assertEqual(S.drive_public("tolls", now=later + 5)["use_min"], 30)
+        # very old values are hidden instead of shown as live
+        self.assertIsNone(S.drive_public("tolls", now=10_000.0 + 3600)["use_min"])
+
+    def test_interval_and_idle_pause(self):
+        cfg = S.normalize_drive_config({"provider": "tomtom", "interval_min": 5, "tomtom": {"key": "KEYKEYKEYKEYKEY12345"}},
+                                       S.drive_config_defaults())
+        n = []
+        good = lambda url, headers=None: n.append(url) or {"routes": [{"summary": {"travelTimeInSeconds": 1800}}]}
+        S.drive_tick(cfg, now=0.5, get=good, active_since=0.5)
+        S.drive_tick(cfg, now=60.0, get=good, active_since=60.0)          # too soon
+        self.assertEqual(len(n), 2)
+        S.drive_tick(cfg, now=4000.0, get=good, active_since=0.5)         # nobody viewing for an hour
+        self.assertEqual(len(n), 2)
+        S.drive_tick(cfg, now=4001.0, get=good, active_since=4000.0)      # someone opened the page
+        self.assertEqual(len(n), 4)
+
+    def test_legacy_file_used_only_when_off(self):
+        S.DRIVE_FILE.write_text(json.dumps({"updated": time.time(), "tolls": 31, "no_tolls": 44}), "utf-8")
+        try:
+            S.drive_tick(S.load_drive_config())
+            self.assertEqual(S.drive_public("tolls")["use_min"], 31)
+            self.assertEqual(S.drive["source"], "file")
+            cfg = S.normalize_drive_config({"provider": "osrm"}, S.drive_config_defaults())
+            S.drive_tick(cfg, get=lambda url, headers=None: {"routes": [{"duration": 1500}]})
+            pub = S.drive_public("tolls")
+            self.assertEqual((pub["source"], pub["plain_min"], pub["tolls_min"], pub["traffic"]), ("osrm", 25, None, False))
+        finally:
+            S.DRIVE_FILE.unlink(missing_ok=True)
+
+    def test_post_requires_same_origin(self):
+        class FakeHandler:
+            same_origin = S.H.same_origin
+            def __init__(self, headers):
+                self.headers = headers
+        ok = FakeHandler({"Host": "skydome.example.net:8795", "Origin": "https://skydome.example.net:8795"})
+        self.assertTrue(ok.same_origin())
+        self.assertFalse(FakeHandler({"Host": "skydome.example.net:8795", "Origin": "https://evil.example"}).same_origin())
+        self.assertFalse(FakeHandler({"Host": "skydome.example.net:8795"}).same_origin())
+        self.assertTrue(FakeHandler({"Host": "127.0.0.1:8795", "Referer": "http://127.0.0.1:8795/?kiosk=1"}).same_origin())
+
+
+    def test_rejected_post_does_not_poison_keepalive_connection(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            port = srv.server_address[1]
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            body = json.dumps({"provider": "osrm"})
+            c.request("POST", "/api/drive-config", body, {"Content-Type": "application/json",
+                      "X-Requested-With": "overhead", "Origin": "https://evil.example"})
+            r = c.getresponse(); r.read()
+            self.assertEqual(r.status, 403)
+            c.close()
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", "/api/watch", body, {"Content-Type": "application/json"})   # missing custom header
+            r = c.getresponse(); r.read()
+            self.assertEqual(r.status, 403)
+            c.request("GET", "/api/watch")                                                 # same connection
+            r = c.getresponse(); r.read()
+            self.assertEqual(r.status, 200)
+            c.close()
+        finally:
+            srv.shutdown(); srv.server_close()
+
+
+class RoadmapTests(unittest.TestCase):
+    def test_dfw_flow_wind_and_traffic_inference(self):
+        import dfw_flow
+        south = dfw_flow.infer_dfw_flow({"KADS": {"wdir": 180, "wspd": 12}}, [])
+        self.assertEqual(south["flow"], "south")
+        self.assertEqual(south["source"], "wind")
+        self.assertEqual(len(south["corridors"]), 5)
+
+        north = dfw_flow.infer_dfw_flow({"KADS": {"wdir": 350, "wspd": 10}}, [])
+        self.assertEqual(north["flow"], "north")
+        self.assertEqual(north["source"], "wind")
+
+        # Low descending traffic landing north overrides stale/light wind
+        ac = [
+            {"ground": False, "alt": 3200, "track": 355, "vrate": -700, "d_dfw": 6.0, "lat": 32.82, "lon": -97.02},
+            {"ground": False, "alt": 4100, "track": 358, "vrate": -800, "d_dfw": 9.0, "lat": 32.78, "lon": -97.06},
+        ]
+        tr = dfw_flow.infer_dfw_flow({"KADS": {"wdir": 180, "wspd": 8}}, ac)
+        self.assertEqual(tr["flow"], "north")
+        self.assertEqual(tr["source"], "traffic")
+
+    def test_dfw_downwind_base_final_keep_eta_alive(self):
+        import dfw_flow
+        # South flow: plane flying NORTH (downwind) east of DFW at 7,000 ft descending -> still tracked with ETA!
+        dw = dfw_flow.classify_dfw_approach(32.95, -96.88, 7000, 230, 355, -700, flow="south", route_to="DFW")
+        self.assertEqual(dw["phase"], "downwind")
+        self.assertTrue(dw["toward_dfw"])
+        self.assertTrue(dw["landing_dfw"])
+        self.assertIsNotNone(dw["eta_min"])
+
+        # Base leg north-east of DFW turning west toward centerline
+        bs = dfw_flow.classify_dfw_approach(33.12, -96.88, 5200, 210, 265, -600, flow="south")
+        self.assertEqual(bs["phase"], "base")
+        self.assertTrue(bs["landing_dfw"])
+        self.assertIsNotNone(bs["eta_min"])
+
+        # Final approach aligned south on 17C
+        fn = dfw_flow.classify_dfw_approach(33.05, -97.023, 3000, 160, 176, -750, flow="south")
+        self.assertEqual(fn["phase"], "final")
+        self.assertTrue(fn["landing_dfw"])
+
+    def test_watch_landed_and_stale_lifecycle(self):
+        S.watch_life.clear()
+        item = {"id": "aa11bb22", "query": "EK221", "label": "Mom", "added": 1000}
+        # Airborne first
+        lm, stale = S._update_watch_life(item, {"ground": False}, 2000.0)
+        self.assertIsNone(lm)
+        self.assertFalse(stale)
+        # Transitions to ground -> latches touchdown time
+        lm, stale = S._update_watch_life(item, {"ground": True}, 2600.0)
+        self.assertEqual(lm, 0)
+        self.assertFalse(stale)
+        # 25 minutes later -> marked landed & stale for clean dismissal
+        lm, stale = S._update_watch_life(item, {"ground": True}, 2600.0 + 25 * 60)
+        self.assertEqual(lm, 25)
+        self.assertTrue(stale)
+
+    def test_meta_and_compact_state_split(self):
+        meta = S.build_meta()
+        self.assertIn("airports", meta)
+        self.assertIn("nearby", meta)
+        self.assertIn("dfw_flow", meta)
+        with S.lock:
+            S.cache["t"] = S.time.time()
+        compact = S.build_state(compact=True)
+        self.assertNotIn("airports", compact)
+        self.assertNotIn("nearby", compact)
+        full = S.build_state(compact=False)
+        self.assertIn("airports", full)
+        self.assertIn("nearby", full)
+
+    def test_http_pool_keepalive_and_local_adsb_rssi(self):
+        import http_pool, threading
+        from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+        conns_seen = []
+
+        class MockADSB(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *a): pass
+            def do_GET(self):
+                conns_seen.append(self.client_address)
+                body = json.dumps({"aircraft": [
+                    {"hex": "a1b2c3", "flight": "AAL100", "lat": 33.1, "lon": -96.8,
+                     "alt_baro": 5000, "gs": 220, "track": 180, "rssi": -11.4}
+                ]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), MockADSB)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        pool = http_pool.HttpPool(max_per_host=2)
+        orig_url, orig_pool = S.LOCAL_ADSB_URL, http_pool.POOL
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/data/aircraft.json"
+            http_pool.POOL = pool
+            S.LOCAL_ADSB_URL = url
+            src1, lst1 = S.fetch_area()
+            src2, lst2 = S.fetch_area()
+            self.assertEqual(src1, "local-adsb")
+            self.assertEqual(src2, "local-adsb")
+            self.assertEqual(len(conns_seen), 2)
+            # Same client ephemeral port proves the pooled TCP socket was reused!
+            self.assertEqual(conns_seen[0], conns_seen[1])
+            ac = S.norm_ac(lst1[0])
+            self.assertEqual(ac["rssi"], -11.4)
+        finally:
+            S.LOCAL_ADSB_URL = orig_url
+            http_pool.POOL = orig_pool
+            pool.close_all()
+            srv.shutdown(); srv.server_close()
+
+    def test_military_and_private_jet_classification(self):
+        # dbFlags bit 0 marks military regardless of type/callsign
+        self.assertTrue(S.is_military({"dbFlags": 1}, "B738", "SAM12"))
+        # Known military airframe type or callsign prefix
+        self.assertTrue(S.is_military({}, "C17", "N12345"))
+        self.assertTrue(S.is_military({}, "B737", "RCH401"))
+        self.assertFalse(S.is_military({}, "B738", "AAL100"))
+
+        # Business jet by airframe type or operator callsign
+        self.assertTrue(S.is_private_jet("GLF6", "N650GA"))
+        self.assertTrue(S.is_private_jet("C56X", "N123AB"))
+        self.assertTrue(S.is_private_jet("CL35", "EJA421"))
+        self.assertTrue(S.is_private_jet("", "LXJ312"))
+        self.assertFalse(S.is_private_jet("B738", "AAL100"))
+        self.assertFalse(S.is_private_jet("C172", "N172SP"))
+
+        # norm_ac sets mil / biz cleanly and never marks military aircraft as biz
+        mil_ac = S.norm_ac({"hex": "ae1234", "flight": "RCH22", "t": "GLF5", "dbFlags": 1,
+                            "lat": 33.1, "lon": -96.8, "alt_baro": 18000, "gs": 420, "track": 90})
+        self.assertTrue(mil_ac["mil"])
+        self.assertFalse(mil_ac["biz"])
+
+        biz_ac = S.norm_ac({"hex": "a99999", "flight": "EJA512", "r": "N512QS", "t": "C68A",
+                            "lat": 33.1, "lon": -96.8, "alt_baro": 9000, "gs": 280, "track": 180})
+        self.assertFalse(biz_ac["mil"])
+        self.assertTrue(biz_ac["biz"])
+
+        airline_ac = S.norm_ac({"hex": "a11111", "flight": "AAL224", "t": "A321",
+                                "lat": 33.1, "lon": -96.8, "alt_baro": 6000, "gs": 240, "track": 180})
+        self.assertFalse(airline_ac["mil"])
+        self.assertFalse(airline_ac["biz"])
+
+    def test_csp_allows_nexrad_weather_tiles(self):
+        self.assertIn("https://mesonet.agron.iastate.edu", S.CSP)
+
+
+class OwnerLookupTests(unittest.TestCase):
+    def setUp(self):
+        with S.owner_lock:
+            S.owner_mem.clear()
+            S.owner_q.clear()
+            S.owner_qset.clear()
+            S.owner_dirty = False
+        S.owner_backoff.update(adsbdb=0.0, hexdb=0.0)
+        S.OWNER_FILE.unlink(missing_ok=True)
+
+    def tearDown(self):
+        S.OWNER_FILE.unlink(missing_ok=True)
+
+    def test_owner_formatting_trustees_and_short_names(self):
+        import owners
+        self.assertEqual(owners.format_owner_name("SPACE EXPLORATION TECHNOLOGIES CORP"),
+                         "Space Exploration Technologies Corp")
+        self.assertEqual(owners.format_owner_name("TVPX AIRCRAFT SOLUTIONS INC TRUSTEE"),
+                         "TVPX Aircraft Solutions Inc Trustee")
+        self.assertEqual(owners.format_owner_name("BANK OF UTAH TRUSTEE"),
+                         "Bank of Utah Trustee")
+        self.assertEqual(owners.format_owner_name("O'BRIEN AVIATION LLC"),
+                         "O'Brien Aviation LLC")
+        self.assertEqual(owners.format_owner_name("MCDONNELL FLIGHT SERVICES"),
+                         "McDonnell Flight Services")
+        # Mixed-case curated strings are preserved as-is
+        self.assertEqual(owners.format_owner_name("NetJets Aviation"), "NetJets Aviation")
+        # Useless placeholders return None
+        for bad in ("", "UNKNOWN", "PRIVATE", "N/A", "NONE", "  ---  "):
+            self.assertIsNone(owners.format_owner_name(bad))
+
+        self.assertTrue(owners.is_trustee("TVPX Aircraft Solutions Inc Trustee"))
+        self.assertTrue(owners.is_trustee("Bank of Utah"))
+        self.assertFalse(owners.is_trustee("Space Exploration Technologies Corp"))
+
+        self.assertEqual(owners.short_owner_name("NetJets Sales Inc"), "NetJets Sales")
+        self.assertEqual(owners.short_owner_name("TVPX Aircraft Solutions Inc Trustee"), "TVPX Aircraft Solutions")
+        self.assertTrue(len(owners.short_owner_name("Space Exploration Technologies Corp", max_len=24)) <= 24)
+
+    def test_parse_adsbdb_and_hexdb_payloads(self):
+        import owners
+        ad = owners.parse_adsbdb_aircraft({
+            "response": {
+                "aircraft": {
+                    "type": "G650ER",
+                    "manufacturer": "Gulfstream",
+                    "registered_owner": "TVPX AIRCRAFT SOLUTIONS INC TRUSTEE",
+                    "registered_owner_country_name": "United States",
+                    "registered_owner_country_iso_name": "US",
+                }
+            }
+        })
+        self.assertEqual(ad["name"], "TVPX Aircraft Solutions Inc Trustee")
+        self.assertEqual(ad["short"], "TVPX Aircraft Solutions")
+        self.assertTrue(ad["trustee"])
+        self.assertEqual(ad["country_iso"], "US")
+        self.assertEqual(ad["manufacturer"], "Gulfstream")
+        self.assertEqual(ad["source"], "adsbdb")
+
+        # Unknown string response returns None
+        self.assertIsNone(owners.parse_adsbdb_aircraft({"response": "unknown aircraft"}))
+
+        hx = owners.parse_hexdb_aircraft({
+            "ModeS": "A88801",
+            "Manufacturer": "Bell",
+            "Type": "407",
+            "RegisteredOwners": "CITY OF DALLAS",
+        })
+        self.assertEqual(hx["name"], "City of Dallas")
+        self.assertFalse(hx["trustee"])
+        self.assertEqual(hx["source"], "hexdb")
+
+    def test_should_auto_lookup_prioritizes_private_ga_mil_watched_and_overhead(self):
+        import owners
+        self.assertTrue(owners.should_auto_lookup({"hex": "A88801", "biz": True, "d_home": 20.0}))
+        self.assertTrue(owners.should_auto_lookup({"hex": "AE1234", "mil": True, "d_home": 20.0}))
+        self.assertTrue(owners.should_auto_lookup({"hex": "A99C10", "kind": "ga", "d_home": 18.0}))
+        self.assertTrue(owners.should_auto_lookup({"hex": "A77F01", "kind": "heli", "d_home": 18.0}))
+        self.assertTrue(owners.should_auto_lookup({"hex": "A11111", "watched": True, "d_home": 40.0}))
+        self.assertTrue(owners.should_auto_lookup({"hex": "A11111", "kind": "jet", "d_home": 2.1}))
+        # Distant routine commercial jet should wait for on-demand click
+        self.assertFalse(owners.should_auto_lookup({"hex": "A11111", "kind": "jet", "d_home": 15.0}))
+        # Non-ICAO TIS-B hexes and invalid hex strings are never looked up
+        self.assertFalse(owners.should_auto_lookup({"hex": "~2A1234", "biz": True, "d_home": 1.0}))
+        self.assertFalse(owners.should_auto_lookup({"hex": "A77H01", "kind": "heli", "d_home": 1.0}))
+
+    def test_fetch_owner_fallback_and_cache_persistence(self):
+        import urllib.error
+        orig_http = S.http_json
+        calls = []
+
+        def fake_http(url, timeout=8):
+            calls.append(url)
+            if "adsbdb.com" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            if "hexdb.io" in url:
+                return {"RegisteredOwners": "BELL TEXTRON INC", "Manufacturer": "Bell", "Type": "429"}
+            raise AssertionError(url)
+
+        S.http_json = fake_http
+        try:
+            rec, cacheable = S.fetch_owner("A77F01")
+        finally:
+            S.http_json = orig_http
+        self.assertTrue(cacheable)
+        self.assertEqual(rec["name"], "Bell Textron Inc")
+        self.assertEqual(rec["source"], "hexdb")
+        self.assertEqual(len(calls), 2)
+
+        # Persist, clear memory, reload, and verify priority enqueue via build_track
+        S.remember_owner("A77F01", rec)
+        S.save_owner_cache()
+        with S.owner_lock:
+            S.owner_mem.clear()
+        S.load_owner_cache()
+        self.assertEqual(S.cached_owner("A77F01")["name"], "Bell Textron Inc")
+
+        # Clicking an uncached hex via build_track puts it at the front of owner_q
+        S.enqueue_owner("A00001", priority=False)
+        tr = S.build_track("A11111")
+        self.assertIsNone(tr["owner"])
+        with S.owner_lock:
+            self.assertEqual(S.owner_q[0], "A11111")
+        # Clicking cached hex returns owner immediately
+        tr2 = S.build_track("A77F01")
+        self.assertEqual(tr2["owner"]["name"], "Bell Textron Inc")
+
+
+class PortabilityConfigTests(unittest.TestCase):
+    def test_build_hub_config_modes(self):
+        # 1. Near DFW with no env vars -> auto DFW preset
+        hub, apts = S.build_hub_config({}, 33.0200, -96.8200)
+        self.assertEqual(hub["code"], "DFW")
+        self.assertIn("DFW", apts)
+        self.assertIn("DAL", apts)
+
+        # 2. Far from DFW (NYC) with no env vars -> pure overhead mode (no phantom DFW)
+        hub, apts = S.build_hub_config({}, 40.7128, -74.0060)
+        self.assertIsNone(hub)
+        self.assertEqual(apts, {})
+
+        # 3. Explicitly disabled even near DFW
+        hub, apts = S.build_hub_config({"HOME_AIRPORT_CODE": "none"}, 33.0200, -96.8200)
+        self.assertIsNone(hub)
+        self.assertEqual(apts, {})
+
+        # 4. Custom international/US hub with runway heading
+        hub, apts = S.build_hub_config({
+            "HOME_AIRPORT_CODE": "jfk",
+            "HOME_AIRPORT_LAT": "40.6413",
+            "HOME_AIRPORT_LON": "-73.7781",
+            "HOME_AIRPORT_NAME": "John F. Kennedy Intl",
+            "HOME_AIRPORT_RUNWAY_HDG": "220",
+        }, 40.7128, -74.0060)
+        self.assertEqual(hub["code"], "JFK")
+        self.assertEqual(hub["runway_hdg"], 220.0)
+        self.assertIn("JFK", apts)
+
+    def test_generic_hub_flow_and_rotated_runway_approach(self):
+        import dfw_flow
+        lhr = {"code": "LHR", "lat": 51.4700, "lon": -0.4543, "name": "London Heathrow", "runway_hdg": 270.0}
+        # Westerly wind (260° 14 kt) -> land RWY 27 (heading 270°)
+        fl_w = dfw_flow.infer_hub_flow(lhr, {"EGLL": {"wdir": 260, "wspd": 14}})
+        self.assertEqual(fl_w["final_hdg"], 270.0)
+        self.assertEqual(fl_w["runways"], ["27"])
+        # Easterly wind (085° 12 kt) -> land RWY 09 (heading 090°)
+        fl_e = dfw_flow.infer_hub_flow(lhr, {"EGLL": {"wdir": 85, "wspd": 12}})
+        self.assertEqual(fl_e["final_hdg"], 90.0)
+        self.assertEqual(fl_e["runways"], ["09"])
+
+        # Plane 8 mi east of LHR descending heading 270° -> final approach for RWY 27!
+        fin = dfw_flow.classify_hub_approach(51.4700, -0.27, 2600, 155, 270, -700, hub=lhr, flow=fl_w, route_to="LHR")
+        self.assertEqual(fin["phase"], "final")
+        self.assertTrue(fin["landing_dfw"])
+        self.assertIsNotNone(fin["eta_min"])
+
+        # Disabled hub returns clean nulls
+        none_res = dfw_flow.classify_hub_approach(51.47, -0.27, 2600, 155, 270, -700, hub=None)
+        self.assertIsNone(none_res["d_dfw"])
+        self.assertFalse(none_res["landing_dfw"])
+
+    def test_nearby_filter_and_metar_bbox_fallback(self):
+        # Bundled North Texas fields are filtered out when home is in London
+        self.assertEqual(S.load_nearby_airports(51.5074, -0.1278), [])
+        self.assertTrue(len(S.load_nearby_airports(33.0200, -96.8200)) >= 4)
+
+        orig_stations, orig_nearby = S.METAR_STATIONS, S.NEARBY
+        try:
+            S.METAR_STATIONS = ["KJFK", "KLGA"]
+            self.assertIn("ids=KJFK,KLGA", S.metar_url())
+            S.METAR_STATIONS = []
+            S.NEARBY = []
+            self.assertIn("bbox=", S.metar_url())
+        finally:
+            S.METAR_STATIONS = orig_stations
+            S.NEARBY = orig_nearby
+
+    def test_same_origin_proxy_header_and_read_only_block(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        class FakeHandler:
+            same_origin = S.H.same_origin
+            def __init__(self, headers):
+                self.headers = headers
+
+        proxied = FakeHandler({"Host": "127.0.0.1:8080", "X-Forwarded-Host": "flights.example.com",
+                               "Origin": "https://flights.example.com"})
+        self.assertTrue(proxied.same_origin())
+
+        orig_ro = S.READ_ONLY
+        S.READ_ONLY = True
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            port = srv.server_address[1]
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", "/api/watch", json.dumps({"query": "AA100"}),
+                      {"Content-Type": "application/json", "X-Requested-With": "overhead"})
+            r = c.getresponse(); body = json.loads(r.read())
+            self.assertEqual(r.status, 403)
+            self.assertEqual(body["error"], "read-only mode")
+            c.close()
+        finally:
+            S.READ_ONLY = orig_ro
+            srv.shutdown(); srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

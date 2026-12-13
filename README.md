@@ -1,0 +1,187 @@
+<div align="center">
+
+# 🌌 SkyDome
+
+**Live Flight Radar, Weather & Sky Observatory — right over your house, with zero hardware required.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-5ec8ff.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Backend-Python%20Stdlib%20Only-4dffb0.svg)](server.py)
+[![Frontend](https://img.shields.io/badge/Frontend-Zero--Build%20HTML%2FCSS%2FJS-ffb347.svg)](static/)
+[![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64%20%C2%B7%20%3C100MB%20RAM-c4a3ff.svg)](Dockerfile)
+
+*A dark-console radar map, ceiling projector sky dome, 3D backyard AR viewer, live storm radar, private-jet owner lookup, airport pickup countdown, and real-time planetarium — all inside one hardened read-only container.*
+
+</div>
+
+---
+
+## 📸 Views at a Glance
+
+### 1. Sky Dome & Live Sky Observatory (`1`)
+*True WGS84 zenith projection (house = center, horizon = rim) combining live aircraft trails with real-time constellations, bright planets, Moon phase, active meteor shower radiants, and a news-style **Sky Tonight** briefing.*
+
+![SkyDome Sky Observatory View](docs/screenshots/sky-observatory.png)
+
+### 2. Radar Map, Live Weather & Airport Pickup Cards (`3`)
+*Dark-tuned OpenStreetMap radar with live NWS NEXRAD storm cells (`W`), altitude-colored trails, traffic filter pills (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`), private jet & military badges (`PVT` / `MIL`) with registered owners, and live "Leave by" pickup countdowns.*
+
+![SkyDome Map and Weather Radar View](docs/screenshots/map.png)
+
+### 3. 3D Backyard View & Phone Compass / AR (`2`)
+*Stand in the yard and look around in true perspective — aviation HUD heading tape, elevation arcs, click-to-aim at any watched flight, planet, or meteor shower radiant, plus mobile Compass / AR mode (`DeviceOrientationEvent`).*
+
+![SkyDome 3D Backyard View](docs/screenshots/3d-yard.png)
+
+---
+
+## 💡 Why SkyDome?
+
+Most self-hosted flight trackers require an RTL-SDR USB dongle and antenna just to start, and focus strictly on 2D ATC tables. **SkyDome (`skydome-live`)** is built for your living room, wall/ceiling projector, or backyard phone:
+
+- **Zero hardware needed** — drop in your `HOME_LAT` & `HOME_LON` and go (uses free public ADS-B feeds, with optional `LOCAL_ADSB_URL` if you *do* run an RTL-SDR / `readsb` / `ultrafeeder`).
+- **Planes + Storms + Cosmos in one place** — track what just flew over your roof, see incoming rain cells, look up who owns that private jet, and spot tonight's visible planets, constellations, and meteor showers.
+- **Airport pickup co-pilot** — watch a friend's flight (`EK201`, `AA1234`, tail number, or ICAO hex) and get a live **"Leave by HH:MM"** countdown combining flight ETA, real-time traffic drive time, and domestic/international baggage buffer.
+- **Tiny & hardened** — zero third-party Python dependencies, zero JS build step, self-hosted fonts, ~30 MB RAM, non-root `uid 1000`, `read_only: true`, `cap_drop: [ALL]`, strict CSP, and automatic idle pausing when no browser is open.
+
+---
+
+## 🚀 30-Second Quick Start
+
+### Option A: Docker Compose (Recommended)
+```sh
+git clone https://github.com/jashsanghvi9/skydome-live.git
+cd skydome-live
+cp .env.example .env
+# Edit .env and set HOME_LAT, HOME_LON (and optional HOME_AIRPORT_*)
+docker compose up -d
+```
+Open **`http://localhost:8795`**.
+
+### Option B: Docker One-Liner (Pre-built GHCR Image)
+```sh
+docker run -d --name skydome --restart unless-stopped \
+  -p 8795:8080 \
+  -e HOME_LAT=40.7128 -e HOME_LON=-74.0060 \
+  -e HOME_AIRPORT_CODE=JFK -e HOME_AIRPORT_LAT=40.6413 -e HOME_AIRPORT_LON=-73.7781 \
+  -v ./data:/data \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
+  ghcr.io/jashsanghvi9/skydome-live:latest
+```
+
+### Option C: Unraid
+An Unraid Community Applications template is included at [`unraid/skydome-live.xml`](unraid/skydome-live.xml). Map `/mnt/user/appdata/skydome-live` → `/data` (owned by `1000:1000`), set `HOME_LAT` & `HOME_LON`, and start the container.
+
+### Option D: Local Python (No Docker Needed)
+Requires Python 3.10+ (stdlib only — zero `pip install`):
+```sh
+HOME_LAT=40.7128 HOME_LON=-74.0060 HOME_AIRPORT_CODE=JFK HOME_AIRPORT_LAT=40.6413 HOME_AIRPORT_LON=-73.7781 \
+  DATA_DIR=./data PORT=8080 python3 server.py
+```
+
+---
+
+## ✨ Full Feature Breakdown
+
+| Category | What's Built In |
+| :--- | :--- |
+| **3 Live Views** | **Map** (dark OSM + range rings + full selected flight path + runway flow), **Sky Dome** (ceiling-projector ready with room rotation), **3D Yard** (true perspective HUD + phone Compass/AR) |
+| **Live Weather** | Toggleable **NWS NEXRAD** storm/rain radar overlay (`W`, 5-min auto-refresh) + automatic nearby **METAR** weather badges & wind-based runway flow |
+| **Sky Observatory** | Pure-JS real-time **Sun**, **Moon** (+ phase illumination), **5 bright planets** (Mercury–Saturn), **10 constellations** & spectral stars, **10 annual meteor showers**, dynamic twilight tinting, and clickable **Sky Tonight** briefing (`S`) |
+| **Traffic Filters** | Live filter chips (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`) synced across all 3 views; watched, selected, and emergency (`7700`/`7600`/`7500`) aircraft always stay visible |
+| **Owner & Route Intel** | Automatic background registered-owner lookup for private jets (`PVT`), helicopters, GA, military (`MIL`), and overhead passes (30-day cache + trustee detection), plus origin→destination routes & plain-English airline/aircraft names |
+| **Pickup & History** | Server-synced **Watched Flights** with live **"Leave by"** countdowns (TomTom, Home Assistant, or free OSRM drive times) + rolling 30-min **Recently Overhead (`O`)** pass log |
+| **Kiosk & PWA** | Installable PWA, Screen Wake Lock, ±3 px OLED anti-burn-in shift, `?flip=x/y/xy` projector mirroring, and `READ_ONLY=1` lock mode |
+
+---
+
+## ⚙️ Configuration & Reference
+
+<details>
+<summary><strong>Environment Variables (<code>.env</code>)</strong></summary>
+
+See [`.env.example`](.env.example) for a copy-paste template.
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `HOME_LAT`, `HOME_LON` | *(required)* | Your home latitude and longitude (decimal degrees). |
+| `HOME_ELEV_M` | `200` | Home ground elevation in meters (improves Sky Dome & 3D Yard horizon angles). |
+| `HOME_AIRPORT_CODE` | *(optional)* | 3-letter hub airport code (e.g. `JFK`, `LHR`, `ORD`, `DFW`), or `none` to disable hub approach features. |
+| `HOME_AIRPORT_LAT`, `HOME_AIRPORT_LON` | — | Coordinates of your custom home airport. |
+| `HOME_AIRPORT_NAME` | `HOME_AIRPORT_CODE` | Display name for your home airport. |
+| `HOME_AIRPORT_RUNWAY_HDG` | — | Optional primary runway heading (`0`–`359`) for wind-based flow & extended approach corridors. |
+| `METAR_STATIONS` | *(auto)* | Comma-separated ICAO weather station IDs (e.g. `KJFK,KLGA`). Auto-discovers nearby stations around `HOME_LAT`/`HOME_LON` when unset. |
+| `DEFAULT_RADIUS_MI` / `FETCH_RADIUS_MI` | `25` / `70` | Default display radius and upstream ADS-B fetch radius (miles). |
+| `OVERHEAD_RADIUS_MI` / `OVERHEAD_TTL_SEC` | `3.5` / `1800` | Radius (miles) and retention window (seconds) for the Recently Overhead log. |
+| `POLL_SEC` / `POLL_MAX_SEC` | `4` / `10` | Shared ADS-B poll interval (backs off on HTTP 429 and pauses automatically when idle). |
+| `LOCAL_ADSB_URL` | — | Optional local `readsb`/`tar1090` `aircraft.json` URL (falls back to public feeds if unreachable). |
+| `READ_ONLY` | `0` | Set to `1` to block all `POST`/`DELETE` mutations and hide edit controls (ideal for shared/public kiosks). |
+| `HA_PUSH`, `HA_URL`, `HA_TOKEN` | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. |
+
+</details>
+
+<details>
+<summary><strong>Keyboard Shortcuts</strong></summary>
+
+| Key | Action |
+| :--- | :--- |
+| `1` / `2` / `3` | Switch view: **Sky Dome** / **3D Yard** / **Map** |
+| `W` | Toggle live **NEXRAD weather radar** (Map view) |
+| `S` | Toggle **Sky Tonight** observatory briefing (Sky Dome / 3D Yard) |
+| `H` | Collapse or expand **Controls** |
+| `O` | Toggle **Recently Overhead** pass log |
+| `F` | Toggle **Full screen** (with Wake Lock) |
+| `R` | Reset **3D Yard** camera / re-fit **Map** radius |
+| `Esc` | Clear selected flight path or close modal |
+
+</details>
+
+<details>
+<summary><strong>Kiosk, Projector & Preview URL Parameters</strong></summary>
+
+| Parameter | Example | Purpose |
+| :--- | :--- | :--- |
+| `view` | `?view=sky` | Start in `map`, `sky`, or `fpv` (3D Yard). Defaults to `sky` in kiosk mode. |
+| `kiosk` | `?kiosk=1` | Hides controls & cursor, enlarges labels, enables Wake Lock & ±3 px anti-burn-in shift. |
+| `flip` | `?flip=x` / `y` / `xy` | Mirrors display for ceiling or rear projection. |
+| `r` | `?r=25` | Initial map radius in miles (`10`–`70`). |
+| `rot` | `?rot=90` | Overrides room rotation (degrees clockwise) for Sky Dome. |
+| `stars` | `?stars=0` | Disables celestial overlay (stars, planets, constellations, meteor radiants). |
+| `skytime` | `?skytime=2026-12-14T03:00:00Z` | Preview the Sky Observatory at any UTC timestamp. |
+| `follow` | `?follow=0` | Disables automatic map zoom-out for distant watched flights. |
+| `compass` | `?compass=1` | Forces the 3D Yard Compass chip to show on desktop browsers for testing. |
+
+</details>
+
+<details>
+<summary><strong>Drive Time Source (Airport Pickup "Leave By" Countdown)</strong></summary>
+
+Open **Controls → Drive time source** in the UI to pick a source once (saved in `data/drive_config.json` with mode `0600`; tokens/keys are write-only and never returned by any endpoint):
+- **TomTom** *(recommended)* — live traffic with & without tolls (free tier: 20,000 req/month; refreshes pause after 30 min idle).
+- **Home Assistant** — reads two existing sensor entity IDs (e.g. Waze Travel Time).
+- **OSRM** — free keyless public routing estimate (no live traffic).
+
+</details>
+
+---
+
+## 🔒 Security & Good-Citizen Etiquette
+
+- **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Enable `READ_ONLY=1` for shared or unauthenticated wall displays.
+- **Respect community aviation feeds:** SkyDome queries free community-run services (`adsb.lol`, `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, OpenStreetMap, Iowa Environmental Mesonet). It shares one poller across all open tabs, pauses automatically when idle, and caches routes (6 h) and aircraft owners (30 d). Please **do not** run it as a high-traffic public multi-user website against free community feeds — or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
+
+---
+
+## 🧪 Running Tests Locally
+
+```sh
+for f in static/*.js; do node --check "$f"; done
+for t in tests/*.test.js; do node "$t"; done
+python3 tests/routes.test.py
+python3 tests/server.test.py
+```
+
+---
+
+## 📜 License & Credits
+
+Released under the **MIT License** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for bundled library licenses (Leaflet, IBM Plex Mono, Big Shoulders Display) and live data attributions.

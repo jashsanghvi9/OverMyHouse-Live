@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#03050a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>SkyDome — Live Flight Radar, Weather &amp; Sky Observatory</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/fonts.css">
+  <link rel="stylesheet" href="/vendor/leaflet.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="stage">
+    <div id="map" aria-label="Map of aircraft near home"></div>
+    <canvas id="sky" aria-label="Sky view: aircraft overhead as seen looking up, north at the top, east on the left" role="img"></canvas>
+    <canvas id="fpv" aria-label="3D backyard view: aircraft as seen standing in the yard. Drag to look around, scroll or pinch to zoom" role="img"></canvas>
+    <div id="vignette" aria-hidden="true"></div>
+
+    <svg id="compass" viewBox="-68 -68 136 136" role="img" aria-label="Compass: north is up" hidden>
+      <circle r="44" class="c-ring"/>
+      <circle r="34" class="c-inner"/>
+      <path d="M0-40L8 0H-8Z" class="c-north"/><path d="M0 40L8 0H-8Z" class="c-south"/>
+      <path d="M-40 0L0-7V7Z M40 0L0-7V7Z" class="c-ew"/>
+      <text x="0" y="-49" class="c-n">N</text><text x="0" y="57" class="c-l">S</text>
+      <text x="55" y="0" class="c-l">E</text><text x="-55" y="0" class="c-l">W</text>
+    </svg>
+
+    <header id="hud">
+      <div class="hud-brand">
+        <h1>SkyDome</h1>
+        <time id="hud-clock" class="hud-clock" aria-label="Local time"></time>
+      </div>
+      <div id="summary" class="hud-pills" aria-live="polite"><span class="hud-pill">Loading…</span></div>
+      <p id="drive"></p>
+      <nav id="filter-bar" class="filter-bar" aria-label="Filter aircraft"></nav>
+    </header>
+
+    <nav id="fpv-bar" aria-label="3D camera quick aim" hidden></nav>
+
+    <div id="track-pill" role="region" aria-label="Selected flight path" hidden>
+      <span class="tp-dot" aria-hidden="true"></span>
+      <span id="track-pill-lbl"></span>
+      <button type="button" id="track-fit" class="tp-btn">Fit route</button>
+      <button type="button" id="track-details" class="tp-btn">Details</button>
+      <button type="button" id="track-clear" class="tp-btn tp-x" aria-label="Clear selected flight path">×</button>
+    </div>
+
+    <aside id="cards" aria-label="Watched flights" aria-live="polite"></aside>
+
+    <aside id="sky-guide" class="sky-guide" aria-label="Sky Tonight observatory briefing" hidden>
+      <div class="sg-head">
+        <div>
+          <h2><span class="sg-dot" aria-hidden="true"></span>Sky Tonight</h2>
+          <p id="sky-guide-sub" class="sg-sub">Observatory briefing</p>
+        </div>
+        <button type="button" id="sky-guide-close" class="sg-close" aria-label="Hide Sky Tonight">×</button>
+      </div>
+      <div id="sky-guide-list" class="sg-list" role="list"></div>
+    </aside>
+
+    <div id="console-stack">
+      <section id="controls" aria-label="Controls">
+        <form id="watch-form" autocomplete="off">
+          <label for="q">Watch a friend's flight</label>
+          <input id="q" name="q" placeholder="AA1234, N123AB or hex" maxlength="14" required spellcheck="false" autocapitalize="characters">
+          <input id="label" name="label" placeholder="Label (Mom)" maxlength="40">
+          <button type="submit">Watch</button>
+        </form>
+        <p id="form-error" role="alert" hidden></p>
+        <div class="row">
+          <span>Leave-by uses</span>
+          <div class="seg" role="group" aria-label="Drive route for the leave-by hint">
+            <button type="button" id="t-tolls" aria-pressed="true">With tolls</button>
+            <button type="button" id="t-no" aria-pressed="false">No tolls</button>
+          </div>
+        </div>
+        <div class="row" id="rot-row">
+          <label for="rot">Room rotation</label>
+          <input id="rot" type="range" min="0" max="355" step="5" value="0">
+          <output id="rot-out" for="rot">0°</output>
+          <p class="hint">Sky view: point the top of the image toward the real direction the N label shows. Turn this until the labels match your room (top wall faces east? set 90°).</p>
+        </div>
+        <div class="row" id="util-row">
+          <span id="radius-wrap">
+            <label for="radius">Radius</label>
+            <select id="radius">
+              <option>10</option><option>15</option><option selected>25</option><option>40</option><option>60</option><option>70</option>
+            </select>
+            <span>mi</span>
+          </span>
+          <button type="button" id="drive-open" class="link-btn">Drive time source</button>
+          <a id="kiosk-link" href="?kiosk=1">Kiosk mode</a>
+        </div>
+        <p class="shortcuts" aria-hidden="true">Keys: <kbd>1</kbd>–<kbd>3</kbd> view · <kbd>W</kbd> radar · <kbd>S</kbd> sky guide · <kbd>H</kbd> controls · <kbd>O</kbd> recent · <kbd>F</kbd> fullscreen · <kbd>R</kbd> reset</p>
+      </section>
+
+      <section id="recent" aria-label="Recently overhead" hidden>
+        <div class="rec-head">
+          <h2>Recently overhead</h2>
+          <span id="recent-sub">Within 3.5 mi · last 30 min</span>
+        </div>
+        <div id="recent-list" role="list"></div>
+      </section>
+
+      <div id="dock" aria-label="View and display controls">
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" id="v-sky" aria-pressed="false">
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.6" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="1.8 1.8"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>
+            <span>Sky</span>
+          </button>
+          <button type="button" id="v-fpv" aria-pressed="false">
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 11.5h13M4 11.5 8 4.5l4 7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11.5" cy="4.2" r="1.1" fill="currentColor"/></svg>
+            <span>3D Yard</span>
+          </button>
+          <button type="button" id="v-map" aria-pressed="false">
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.8 6 2.5l4 1.5 4-1.3v9.5l-4 1.3-4-1.5-4 1.3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 2.5v9.5M10 4v9.5" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+            <span>Map</span>
+          </button>
+        </div>
+        <button type="button" id="toggle-radar" class="dock-btn" aria-pressed="false" title="Toggle live NEXRAD storm & rain radar (W)">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 10.5h7.6a2.4 2.4 0 0 0 .3-4.8A3.6 3.6 0 0 0 5.1 4.8 2.8 2.8 0 0 0 4.2 10.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.5 12.8l-.7 1.4M8.3 12.8l-.7 1.4M11.1 12.8l-.7 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          <span>Radar</span>
+        </button>
+        <button type="button" id="toggle-sky-guide" class="dock-btn" aria-expanded="false" aria-controls="sky-guide" title="Toggle Sky Tonight briefing (S)">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 9.6 6.2 14 7.8 9.6 9.4 8 13.8 6.4 9.4 2 7.8 6.4 6.2Z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>
+          <span>Sky Guide</span>
+        </button>
+        <button type="button" id="toggle-recent" class="dock-btn" aria-expanded="false" aria-controls="recent">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5v3.7l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span>Recent</span><span id="recent-count" class="dock-badge" hidden>0</span>
+        </button>
+        <button type="button" id="toggle-controls" class="dock-btn" aria-expanded="true" aria-controls="controls">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="8" r="1.4" fill="currentColor"/><circle cx="6.5" cy="11.5" r="1.4" fill="currentColor"/></svg>
+          <span>Controls</span>
+        </button>
+        <button type="button" id="fs" class="dock-btn" aria-label="Toggle full screen">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="fs-lbl">Full</span>
+        </button>
+      </div>
+    </div>
+
+    <dialog id="detail" aria-labelledby="detail-title">
+      <div class="dlg-head">
+        <div>
+          <h2 id="detail-title">Flight</h2>
+          <p id="detail-sub" class="dlg-sub" hidden></p>
+        </div>
+        <button type="button" id="detail-close" aria-label="Close details">Close</button>
+      </div>
+      <div id="detail-body"></div>
+      <div id="detail-actions" class="dlg-actions" hidden></div>
+    </dialog>
+
+    <dialog id="drive-dlg" aria-labelledby="drive-dlg-title">
+      <form id="drive-form" novalidate>
+        <div class="dlg-head">
+          <div>
+            <h2 id="drive-dlg-title">Drive time source</h2>
+            <p class="dlg-sub">Saved once on this server for everyone viewing on your network.</p>
+          </div>
+          <button type="button" id="drive-close" class="dlg-btn">Close</button>
+        </div>
+        <div class="dfield">
+          <label for="dp">Source</label>
+          <select id="dp" name="provider">
+            <option value="none">Off (hide drive time)</option>
+            <option value="tomtom">TomTom live traffic (API key, no Home Assistant)</option>
+            <option value="home_assistant">Home Assistant sensors (e.g. Waze)</option>
+            <option value="osrm">OSRM (free, no traffic, no key)</option>
+          </select>
+        </div>
+        <fieldset class="dgroup" data-for="home_assistant">
+          <legend>Home Assistant</legend>
+          <div class="dfield">
+            <label for="ha-url">URL</label>
+            <span class="hint" id="ha-url-hint">For example http://homeassistant.local:8123</span>
+            <input id="ha-url" type="url" inputmode="url" pattern="https?://.+" maxlength="200" spellcheck="false" autocomplete="off" aria-describedby="ha-url-hint">
+          </div>
+          <div class="dfield">
+            <label for="ha-token">Long-lived token</label>
+            <span class="hint" id="ha-token-hint">Profile → Security in Home Assistant. Leave blank to keep the saved one.</span>
+            <input id="ha-token" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="ha-token-hint">
+          </div>
+          <div class="dfield">
+            <label for="ha-tolls">Sensor with tolls</label>
+            <input id="ha-tolls" pattern="[a-z_][a-z0-9_]*\.[a-z0-9_]+" maxlength="190" spellcheck="false" autocomplete="off">
+          </div>
+          <div class="dfield">
+            <label for="ha-no">Sensor without tolls</label>
+            <input id="ha-no" pattern="[a-z_][a-z0-9_]*\.[a-z0-9_]+" maxlength="190" spellcheck="false" autocomplete="off">
+          </div>
+        </fieldset>
+        <fieldset class="dgroup" data-for="tomtom">
+          <legend>TomTom</legend>
+          <div class="dfield">
+            <label for="tt-key">API key</label>
+            <span class="hint" id="tt-key-hint">Free key at developer.tomtom.com (no card needed). Leave blank to keep the saved one.</span>
+            <input id="tt-key" type="password" maxlength="64" autocomplete="new-password" spellcheck="false" aria-describedby="tt-key-hint">
+          </div>
+        </fieldset>
+        <fieldset class="dgroup" data-for="tomtom osrm">
+          <legend>Route</legend>
+          <div class="dgrid">
+            <label for="o-lat">From lat</label><input id="o-lat" type="number" step="any" min="-90" max="90">
+            <label for="o-lon">From lon</label><input id="o-lon" type="number" step="any" min="-180" max="180">
+            <label for="d-lat">To lat</label><input id="d-lat" type="number" step="any" min="-90" max="90">
+            <label for="d-lon">To lon</label><input id="d-lon" type="number" step="any" min="-180" max="180">
+          </div>
+        </fieldset>
+        <div class="dfield" id="dint-wrap">
+          <label for="d-int">Refresh every (minutes)</label>
+          <span class="hint" id="d-int-hint">TomTom: 5 or more stays inside the free 20,000 requests a month (2 per refresh).</span>
+          <input id="d-int" type="number" min="1" max="60" step="1" required aria-describedby="d-int-hint">
+        </div>
+        <p id="drive-status" role="status"></p>
+        <div class="dlg-actions">
+          <button type="submit" class="dlg-btn primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <footer id="legend">
+      <span class="leg-item"><span class="dot landing"></span><span id="leg-approach">Approach</span></span>
+      <span class="leg-item"><span class="dot plain"></span>Other</span>
+      <span class="leg-item"><span class="dot watched"></span>Watched</span>
+      <span class="leg-item alt-key" title="Trail altitude scale: surface to 40,000 ft"><span>0</span><span class="alt-bar"></span><span>40k ft</span></span>
+      <span id="wx-key" class="leg-item wx-key" hidden title="Live NWS NEXRAD precipitation intensity"><span>Rain</span><span class="wx-bar"></span><span>Storm</span></span>
+      <span id="feed" class="feed"></span>
+      <span id="ago" class="ago"></span>
+    </footer>
+  </main>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/skymath.js"></script>
+  <script src="/icons.js"></script>
+  <script src="/names.js"></script>
+  <script src="/astronomy.js"></script>
+  <script src="/sky.js"></script>
+  <script src="/fpv.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

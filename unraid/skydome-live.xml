@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>SkyDome</Name>
+  <Repository>ghcr.io/jashsanghvi9/skydome-live:latest</Repository>
+  <Registry>https://ghcr.io/jashsanghvi9/skydome-live</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/jashsanghvi9/skydome-live/issues</Support>
+  <Project>https://github.com/jashsanghvi9/skydome-live</Project>
+  <Overview>SkyDome (skydome-live) — A lightweight, zero-hardware live flight radar map, ceiling sky dome, 3D backyard viewer, live NEXRAD weather radar, and real-time sky observatory. Tracks watched flights with airport pickup "Leave by" countdowns, private jet owner lookups, and real-time planets, constellations, and meteor showers — all in a hardened ~50 MB read-only container.</Overview>
+  <Category>Tools: HomeAutomation: Status:Stable</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/jashsanghvi9/skydome-live/main/unraid/skydome-live.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/jashsanghvi9/skydome-live/main/static/icon.svg</Icon>
+  <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m</ExtraParams>
+  <Requires>Set HOME_LAT and HOME_LON to your home coordinates. Optional: set HOME_AIRPORT_* for approach tracking and airport pickup ETAs. Intended for LAN, Tailscale, or behind an authenticated reverse proxy.</Requires>
+  <Config Name="WebUI Port" Target="8080" Default="8795" Mode="tcp" Description="Port for the SkyDome web UI." Type="Port" Display="always" Required="true" Mask="false">8795</Config>
+  <Config Name="Appdata Directory" Target="/data" Default="/mnt/user/appdata/skydome-live" Mode="rw" Description="Stores watched flights, route/owner caches, and optional drive time config (chown 1000:1000)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/skydome-live</Config>
+  <Config Name="Home Latitude" Target="HOME_LAT" Default="" Mode="" Description="Your home latitude in decimal degrees (e.g. 40.7128)." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Home Longitude" Target="HOME_LON" Default="" Mode="" Description="Your home longitude in decimal degrees (e.g. -74.0060)." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Home Elevation (m)" Target="HOME_ELEV_M" Default="200" Mode="" Description="Ground elevation at your home in meters (improves Sky Dome and 3D Yard horizon angles)." Type="Variable" Display="always" Required="false" Mask="false">200</Config>
+  <Config Name="Home Airport Code (Optional)" Target="HOME_AIRPORT_CODE" Default="" Mode="" Description="3-letter IATA code of your main airport for approach tracking &amp; pickup ETAs (e.g. JFK, LHR, DFW), or 'none' to disable." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Home Airport Latitude" Target="HOME_AIRPORT_LAT" Default="" Mode="" Description="Latitude of your home airport (required when setting a custom HOME_AIRPORT_CODE)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Home Airport Longitude" Target="HOME_AIRPORT_LON" Default="" Mode="" Description="Longitude of your home airport (required when setting a custom HOME_AIRPORT_CODE)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Home Airport Name" Target="HOME_AIRPORT_NAME" Default="" Mode="" Description="Friendly airport name (e.g. John F. Kennedy Intl)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Home Airport Runway Heading" Target="HOME_AIRPORT_RUNWAY_HDG" Default="" Mode="" Description="Optional primary runway heading in degrees (0-359) for wind-based flow and approach corridors." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="METAR Stations (Optional)" Target="METAR_STATIONS" Default="" Mode="" Description="Comma-separated ICAO weather station IDs (e.g. KJFK,KLGA). Leave blank to auto-discover nearby stations." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Read-Only Mode" Target="READ_ONLY" Default="0" Mode="" Description="Set to 1 to disable edits (watch list, drive config, settings) for shared/public kiosk displays." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="Local ADS-B Feed URL (Optional)" Target="LOCAL_ADSB_URL" Default="" Mode="" Description="Optional local readsb/tar1090 aircraft.json URL (e.g. http://ultrafeeder:80/data/aircraft.json). Falls back to public feeds if unreachable." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Poll Interval (Seconds)" Target="POLL_SEC" Default="4" Mode="" Description="Shared ADS-B polling interval in seconds (auto-pauses when no viewer is open)." Type="Variable" Display="advanced" Required="false" Mask="false">4</Config>
+</Container>

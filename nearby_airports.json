@@ -1,0 +1,143 @@
+{
+  "source": "OurAirports airports.csv and runways.csv (FAA-derived for U.S. airports)",
+  "retrieved": "2026-12-05",
+  "source_urls": [
+    "https://davidmegginson.github.io/ourairports-data/airports.csv",
+    "https://davidmegginson.github.io/ourairports-data/runways.csv"
+  ],
+  "airports": [
+    {
+      "code": "T31",
+      "ident": "KT31",
+      "icao": null,
+      "name": "Aero Country Airport",
+      "city": "McKinney",
+      "lat": 33.2085,
+      "lon": -96.7422,
+      "elev_ft": 792,
+      "metar": "KTKI",
+      "metar_note": "T31 has no weather station; using McKinney National (KTKI)",
+      "runways": [
+        {
+          "ident": "17/35",
+          "le": [
+            33.21440124511719,
+            -96.74189758300781
+          ],
+          "he": [
+            33.20249938964844,
+            -96.74189758300781
+          ]
+        }
+      ]
+    },
+    {
+      "code": "TKI",
+      "ident": "KTKI",
+      "icao": "KTKI",
+      "name": "McKinney National Airport",
+      "city": "McKinney",
+      "lat": 33.177898,
+      "lon": -96.5905,
+      "elev_ft": 585,
+      "metar": "KTKI",
+      "runways": [
+        {
+          "ident": "18/36",
+          "le": [
+            33.186681,
+            -96.588344
+          ],
+          "he": [
+            33.16745,
+            -96.589189
+          ]
+        }
+      ]
+    },
+    {
+      "code": "ADS",
+      "ident": "KADS",
+      "icao": "KADS",
+      "name": "Addison Airport",
+      "city": "Addison",
+      "lat": 32.9686012268,
+      "lon": -96.8364028931,
+      "elev_ft": 644,
+      "metar": "KADS",
+      "runways": [
+        {
+          "ident": "16/34",
+          "le": [
+            32.977798,
+            -96.8405
+          ],
+          "he": [
+            32.959301,
+            -96.832397
+          ]
+        }
+      ]
+    },
+    {
+      "code": "DTO",
+      "ident": "KDTO",
+      "icao": "KDTO",
+      "name": "Denton Enterprise Airport",
+      "city": "Denton",
+      "lat": 33.201769,
+      "lon": -97.197983,
+      "elev_ft": 643,
+      "metar": "KDTO",
+      "runways": [
+        {
+          "ident": "18L/36R",
+          "le": [
+            33.211718,
+            -97.197738
+          ],
+          "he": [
+            33.192501,
+            -97.198196
+          ]
+        },
+        {
+          "ident": "18R/36L",
+          "le": [
+            33.208641,
+            -97.200554
+          ],
+          "he": [
+            33.194895,
+            -97.200853
+          ]
+        }
+      ]
+    },
+    {
+      "code": "52F",
+      "ident": "K52F",
+      "icao": null,
+      "name": "Northwest Regional Airport",
+      "city": "Roanoke",
+      "lat": 33.051575,
+      "lon": -97.232051,
+      "elev_ft": 643,
+      "metar": null,
+      "aka": "Aero Valley",
+      "runways": [
+        {
+          "ident": "17/35",
+          "le": [
+            33.0546989440918,
+            -97.2322006225586
+          ],
+          "he": [
+            33.04499816894531,
+            -97.2322006225586
+          ]
+        }
+      ]
+    }
+  ]
+}

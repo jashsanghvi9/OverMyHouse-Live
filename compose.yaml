@@ -1,0 +1,19 @@
+# Overhead flights: live map of planes over the house plus "friend's flight" watcher.
+# Private: bound to the LAN IP and loopback only; HTTPS comes from tailscale serve (tailnet only). Not public.
+name: overhead-flights
+services:
+  overhead-flights:
+    build: .
+    image: overhead-flights:local
+    container_name: overhead-flights
+    restart: unless-stopped
+    env_file: .env            # HOME_LAT / HOME_LON (not committed; copy .env.example)
+    ports:
+      - "127.0.0.1:8795:8080"
+    volumes:
+      - ./data:/data          # watched.json (not committed)
+    mem_limit: 100m
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]

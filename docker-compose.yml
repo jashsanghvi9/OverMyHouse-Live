@@ -1,0 +1,21 @@
+services:
+  skydome:
+    # For pre-built GitHub Container Registry images, uncomment `image:` and comment out `build:`:
+    # image: ghcr.io/jashsanghvi9/skydome-live:latest
+    build: .
+    container_name: skydome
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8795}:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 100m
