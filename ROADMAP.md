@@ -1,0 +1,42 @@
+# 🗺️ SkyDome (`skydome-live`) Roadmap
+
+This roadmap tracks upcoming security, usability, and observatory features for SkyDome. Ideas and contributions are welcome via [GitHub Issues](https://github.com/jashsanghvi9/skydome-live/issues).
+
+---
+
+## ✅ Shipped (`v1.0.x`)
+- **Three live perspectives:** Dark radar Map, Ceiling Sky Dome (WGS84 zenith projection), and 3D Backyard perspective view with mobile Compass / AR mode.
+- **Live weather & filters:** Toggleable NWS NEXRAD storm radar (`W`), automatic nearby METAR weather, wind-based runway flow, and synced traffic filter chips (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`).
+- **Sky Observatory:** Real-time Sun, Moon (+ phase), 5 naked-eye planets, 10 constellations, bright stars, 10 annual meteor shower radiants, dynamic twilight tinting, and clickable **Sky Tonight** briefing (`S`).
+- **Owner & pickup intelligence:** Keyless registered-owner lookup (30-day cache + trustee detection), watched flight boarding-pass cards with live **"Leave by"** countdowns (TomTom, Home Assistant, OSRM), and rolling 30-min **Recently Overhead** pass log.
+- **Zero-dependency hardened container:** Stdlib Python + zero-build frontend, non-root `uid 1000`, `read_only: true`, `cap_drop: [ALL]`, strict CSP, `READ_ONLY=1` mode, multi-arch GHCR images (`amd64` + `arm64`), and Unraid template.
+
+---
+
+## 🔒 Phase 1 — Supply-Chain & Repo Hardening *(Current)*
+- [ ] `SECURITY.md` responsible disclosure & container threat model
+- [ ] Dependabot weekly updates (`Dockerfile` base image & GitHub Actions)
+- [ ] GitHub Issue Templates (Bug Report & Feature Request)
+- [ ] SHA-pinned GitHub Actions with **SPDX SBOM** (`actions/attest-sbom`) & **SLSA build provenance** (`actions/attest-build-provenance`) Sigstore attestations
+- [ ] Automated GitHub Releases on `v*` tags
+
+---
+
+## 🌍 Phase 2 — Global Usability & Ceiling Projector Polish *(Next)*
+- [ ] **One-var world airport setup:** Bundle top ~250 global airports so users only set `HOME_AIRPORT_CODE=JFK` / `LHR` / `ORD` / `HND` (auto-filling lat/lon, name, and primary runway heading).
+- [ ] **Global rain radar (RainViewer) + severe weather alerts:** Worldwide precipitation overlay outside US NEXRAD coverage, plus subtle severe weather watch/warning badges.
+- [ ] **Metric / Imperial units toggle (`UNITS=imperial|metric`):** `km`, `m`, and `km/h` alongside `mi`, `ft`, and `kt`.
+- [ ] **Interactive Ceiling Projector Alignment Mode:** Guided room-calibration overlay on Sky Dome — drag-to-rotate room compass, flip X/Y toggles, wall-edge alignment guides, and one-click **"Copy Projector Kiosk URL"**.
+
+---
+
+## 📣 Phase 3 — Community & Distribution
+- [ ] Submit `unraid/skydome-live.xml` to **Unraid Community Applications (CA)** + publish support thread.
+- [ ] Short animated demo GIF + launch showcase for `r/selfhosted`, `r/homelab`, and `r/unRAID`.
+
+---
+
+## 🚀 Phase 4 — Next Flagship Features *(Backlog)*
+- [ ] **🛰️ Live ISS & Bright Satellite Passes:** Fetch CelesTrak TLEs twice daily, plot the International Space Station live across Sky Dome & 3D Yard, and announce tonight's brightest flyovers in **Sky Tonight**.
+- [ ] **🔔 Smart Notifications (ntfy / Discord / Webhook):** Optional alerts for pickup "Leave now" triggers, `7700` emergency squawks, or rare military/private jets passing directly overhead.
+- [ ] **📡 Local RTL-SDR Guide:** Step-by-step recipe pairing `LOCAL_ADSB_URL` with `ultrafeeder` / `readsb` for fully offline local reception.

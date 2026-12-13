@@ -167,6 +167,7 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 ## 🔒 Security & Good-Citizen Etiquette
 
 - **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Enable `READ_ONLY=1` for shared or unauthenticated wall displays.
+- **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
 - **Respect community aviation feeds:** SkyDome queries free community-run services (`adsb.lol`, `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, OpenStreetMap, Iowa Environmental Mesonet). It shares one poller across all open tabs, pauses automatically when idle, and caches routes (6 h) and aircraft owners (30 d). Please **do not** run it as a high-traffic public multi-user website against free community feeds — or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
 
 ---
