@@ -99,7 +99,7 @@
     FA10: 'Dassault Falcon 10', FA20: 'Dassault Falcon 20', FA50: 'Dassault Falcon 50',
     FA7X: 'Dassault Falcon 7X', FA8X: 'Dassault Falcon 8X', F900: 'Dassault Falcon 900', F2TH: 'Dassault Falcon 2000',
     HDJT: 'HondaJet', SF50: 'Cirrus Vision Jet', PC24: 'Pilatus PC-24', EA50: 'Eclipse 500',
-    // General aviation & turboprops (common around T31, TKI, ADS, DTO, 52F)
+    // General aviation & turboprops
     C150: 'Cessna 150', C152: 'Cessna 152', C162: 'Cessna 162 Skycatcher',
     C170: 'Cessna 170', C172: 'Cessna 172 Skyhawk', C177: 'Cessna 177 Cardinal',
     C180: 'Cessna 180', C182: 'Cessna 182 Skylane', C185: 'Cessna 185 Skywagon',

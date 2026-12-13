@@ -77,18 +77,18 @@ class Routes(unittest.TestCase):
         self.assertTrue(R.is_ga("", "N123AB"))
 
     def test_ga_hint_landing_and_departing(self):
-        t31 = {"code": "T31", "name": "Aero Country Airport", "lat": 33.2085, "lon": -96.7422, "elev_ft": 792}
-        # 1 NM north of T31, 1500 ft AGL, descending
-        lat, lon = 33.225, -96.7422
-        h = R.nearby_hint(lat, lon, 792 + 1500, -500, [t31])
+        frg = {"code": "FRG", "name": "Republic Airport", "lat": 40.7288, "lon": -73.4134, "elev_ft": 82}
+        # 1 NM north of FRG, 1500 ft AGL, descending
+        lat, lon = 40.745, -73.4134
+        h = R.nearby_hint(lat, lon, 82 + 1500, -500, [frg])
         self.assertIsNotNone(h)
-        self.assertEqual(h["hint"], "likely landing at T31")
+        self.assertEqual(h["hint"], "likely landing at FRG")
         self.assertIn("guess", h["note"])
-        h = R.nearby_hint(lat, lon, 792 + 1500, 800, [t31])
-        self.assertEqual(h["hint"], "likely departing T31")
+        h = R.nearby_hint(lat, lon, 82 + 1500, 800, [frg])
+        self.assertEqual(h["hint"], "likely departing FRG")
         # too high / too far: no hint
-        self.assertIsNone(R.nearby_hint(lat, lon, 792 + 5000, -500, [t31]))
-        self.assertIsNone(R.nearby_hint(33.0, -97.5, 1500, -500, [t31]))
+        self.assertIsNone(R.nearby_hint(lat, lon, 82 + 5000, -500, [frg]))
+        self.assertIsNone(R.nearby_hint(40.2, -74.5, 1500, -500, [frg]))
 
     def test_vrs_style_same_parser(self):
         r = R.parse_routeset_item({**ROUTESET_UAE, "_source": "vrs"}, *NEAR_DFW)

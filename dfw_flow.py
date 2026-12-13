@@ -59,7 +59,7 @@ def _first_wind(wx_stations, preferred=()):
 
 
 def infer_dfw_flow(wx_stations=None, aircraft=None):
-    """Infer DFW north vs. south flow from nearby METAR wind (KADS/KDTO/KTKI) and low DFW traffic."""
+    """Infer DFW north vs. south flow from nearby METAR wind and low DFW traffic."""
     south_votes, north_votes = 0, 0
     for a in (aircraft or ()):
         if a.get("ground") or a.get("alt") is None or a.get("track") is None:
@@ -75,7 +75,7 @@ def infer_dfw_flow(wx_stations=None, aircraft=None):
         elif _angdiff(trk, 356) <= 22 and a["lat"] <= DFW_LAT + 0.04:
             north_votes += 1
 
-    wind_dir, wind_kt = _first_wind(wx_stations, ("KADS", "KDTO", "KTKI"))
+    wind_dir, wind_kt = _first_wind(wx_stations, ("KDFW", "KDAL"))
 
     if south_votes >= 2 and south_votes > north_votes:
         flow, source = "south", "traffic"

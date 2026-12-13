@@ -3,6 +3,9 @@
 .githooks
 .forgejo
 .agents
+.clinerules
+.editorconfig
+.vscode/
 .env
 .env.*
 data/

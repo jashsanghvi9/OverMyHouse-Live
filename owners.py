@@ -23,7 +23,7 @@ KEEP_UPPER = {
     "LLC", "LP", "LLP", "PLC", "SA", "AG", "NV", "BV", "PTY",
     "USA", "USAF", "USN", "USMC", "USCG", "ANG", "US", "UK", "EU", "UN",
     "FAA", "NASA", "NOAA", "FBI", "DEA", "DHS", "CBP", "ICE", "DOD", "RAF", "RCAF",
-    "TVPX", "DFW", "DAL", "ADS", "TKI", "DTO", "TX", "CA", "NY", "FL", "DE", "UT",
+    "TVPX", "DFW", "JFK", "LAX", "ORD", "TX", "CA", "NY", "FL", "DE", "UT",
     "NA", "FSB", "DBA", "FBO", "VIP", "II", "III", "IV", "VI", "VII", "VIII",
     "AT&T", "IBM", "UPS", "DHL", "GE", "HP", "BMW", "BP", "3M", "L3", "BAE", "KBR",
 }

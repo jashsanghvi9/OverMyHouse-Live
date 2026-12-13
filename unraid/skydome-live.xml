@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>SkyDome</Name>
-  <Repository>ghcr.io/jashsanghvi9/skydome-live:latest</Repository>
+  <Repository>ghcr.io/jashsanghvi9/skydome-live:1</Repository>
   <Registry>https://ghcr.io/jashsanghvi9/skydome-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>

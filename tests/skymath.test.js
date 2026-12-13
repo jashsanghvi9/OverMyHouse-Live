@@ -1,7 +1,7 @@
 // Run: node tests/skymath.test.js   (sanity checks for the sky view geometry)
 const assert = require('assert');
 const M = require('../static/skymath.js');
-const home = { lat: 33.0200, lon: -96.8200, h: 200 };
+const home = { lat: 40.7128, lon: -74.0060, h: 30 };
 const R = 400, near = (a, b, t, m) => assert(Math.abs(a - b) <= t, `${m}: ${a} vs ${b}`);
 const log = (...a) => console.log(...a);
 
@@ -30,16 +30,16 @@ assert(p.y < -20 && Math.abs(p.x) < 5, 'rot=90 puts east at top'); log('rot=90 e
 
 // 5. earth curvature: 200 km away at 10 km altitude sits lower than a flat-earth estimate
 const far = M.azel(home, { lat: home.lat, lon: home.lon + 2.15, h: 10000 });
-const flat = Math.atan2(10000 - 200, far.range) * 180 / Math.PI;
+const flat = Math.atan2(10000 - home.h, far.range) * 180 / Math.PI;
 assert(far.el < flat - 0.5, 'curvature lowers distant planes'); log('far plane range=%skm el=%s (flat-earth would say %s)', (far.range / 1000).toFixed(0), far.el.toFixed(2), flat.toFixed(2));
 
 // 6. horizon plots on the rim
 p = M.project(0, 0, R, 0); near(Math.hypot(p.x, p.y), R, 0.01, 'rim radius'); log('elevation 0 -> radius %s = R', Math.hypot(p.x, p.y));
 console.log('ALL SKY MATH CHECKS PASSED');
 // 7. dead reckoning: 360 kt due east for 10 s moves ~1.85 km east, latitude unchanged
-const q = M.extrapolate({ lat: 33, lon: -97, alt: 3000, gs: 360, track: 90, vrate: -600 }, 10);
-near(q.lat, 33, 1e-6, 'extrapolate lat'); near((q.lon + 97) * 111320 * Math.cos(33 * Math.PI / 180), 1852, 5, 'extrapolate east metres'); near(q.alt, 2900, 0.01, 'extrapolate alt');
-console.log('dead reckoning 360 kt east for 10 s ->', ((q.lon + 97) * 111320 * Math.cos(33 * Math.PI / 180)).toFixed(0), 'm east, alt', q.alt);
+const q = M.extrapolate({ lat: 40, lon: -74, alt: 3000, gs: 360, track: 90, vrate: -600 }, 10);
+near(q.lat, 40, 1e-6, 'extrapolate lat'); near((q.lon + 74) * 111320 * Math.cos(40 * Math.PI / 180), 1852, 5, 'extrapolate east metres'); near(q.alt, 2900, 0.01, 'extrapolate alt');
+console.log('dead reckoning 360 kt east for 10 s ->', ((q.lon + 74) * 111320 * Math.cos(40 * Math.PI / 180)).toFixed(0), 'm east, alt', q.alt);
 
 // 8. device orientation -> 3D yard camera look (portrait, landscape, sky tilt, and iOS webkitCompassHeading)
 let lk = M.orientationToLook(0, 90, 0);

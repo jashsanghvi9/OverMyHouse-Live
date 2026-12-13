@@ -3,8 +3,8 @@ Run: python3 tests/server.test.py"""
 import importlib.util, json, os, sys, tempfile, time, unittest
 from pathlib import Path
 
-os.environ.setdefault("HOME_LAT", "33.0200")
-os.environ.setdefault("HOME_LON", "-96.8200")
+os.environ.setdefault("HOME_LAT", "32.8998")
+os.environ.setdefault("HOME_LON", "-97.0403")
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="overhead-test-"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -73,10 +73,10 @@ class ServerTests(unittest.TestCase):
     def test_overhead_pass_tracking_dedup_and_expiry(self):
         S.overhead_log.clear()
         t0 = 1_700_000_000.0
-        far = S.norm_ac({"hex": "FAR001", "flight": "AAL999", "lat": 33.4, "lon": -96.82, "alt_baro": 10000, "gs": 300, "track": 180})
-        gnd = S.norm_ac({"hex": "GND001", "flight": "N111GG", "lat": 33.02, "lon": -96.82, "alt_baro": "ground", "gs": 10, "track": 90})
+        far = S.norm_ac({"hex": "FAR001", "flight": "AAL999", "lat": S.HOME_LAT + 0.35, "lon": S.HOME_LON, "alt_baro": 10000, "gs": 300, "track": 180})
+        gnd = S.norm_ac({"hex": "GND001", "flight": "N111GG", "lat": S.HOME_LAT, "lon": S.HOME_LON, "alt_baro": "ground", "gs": 10, "track": 90})
         near1 = S.norm_ac({"hex": "OVR001", "flight": "N407TX", "r": "N407TX", "t": "B407", "category": "A7",
-                           "lat": 33.04, "lon": -96.82, "alt_baro": 2000, "gs": 115, "track": 180, "baro_rate": 0})
+                           "lat": S.HOME_LAT + 0.02, "lon": S.HOME_LON, "alt_baro": 2000, "gs": 115, "track": 180, "baro_rate": 0})
         S.record_overhead({far["hex"]: far, gnd["hex"]: gnd, near1["hex"]: near1}, t0)
         self.assertEqual(len(S.overhead_log), 1)
         self.assertEqual(S.overhead_log[0]["hex"], "OVR001")
@@ -84,7 +84,7 @@ class ServerTests(unittest.TestCase):
 
         # Same plane gets closer 20s later -> updates in place, no duplicate
         near2 = S.norm_ac({"hex": "OVR001", "flight": "N407TX", "r": "N407TX", "t": "B407", "category": "A7",
-                           "lat": 33.021, "lon": -96.8200, "alt_baro": 2000, "gs": 115, "track": 180, "baro_rate": 0})
+                           "lat": S.HOME_LAT + 0.001, "lon": S.HOME_LON, "alt_baro": 2000, "gs": 115, "track": 180, "baro_rate": 0})
         S.record_overhead({near2["hex"]: near2}, t0 + 20)
         self.assertEqual(len(S.overhead_log), 1)
         self.assertLess(S.overhead_log[0]["min_d_mi"], d1)
@@ -664,7 +664,7 @@ class OwnerLookupTests(unittest.TestCase):
 class PortabilityConfigTests(unittest.TestCase):
     def test_build_hub_config_modes(self):
         # 1. Near DFW with no env vars -> auto DFW preset
-        hub, apts = S.build_hub_config({}, 33.0200, -96.8200)
+        hub, apts = S.build_hub_config({}, 32.8998, -97.0403)
         self.assertEqual(hub["code"], "DFW")
         self.assertIn("DFW", apts)
         self.assertIn("DAL", apts)
@@ -675,7 +675,7 @@ class PortabilityConfigTests(unittest.TestCase):
         self.assertEqual(apts, {})
 
         # 3. Explicitly disabled even near DFW
-        hub, apts = S.build_hub_config({"HOME_AIRPORT_CODE": "none"}, 33.0200, -96.8200)
+        hub, apts = S.build_hub_config({"HOME_AIRPORT_CODE": "none"}, 32.8998, -97.0403)
         self.assertIsNone(hub)
         self.assertEqual(apts, {})
 
@@ -715,9 +715,19 @@ class PortabilityConfigTests(unittest.TestCase):
         self.assertFalse(none_res["landing_dfw"])
 
     def test_nearby_filter_and_metar_bbox_fallback(self):
-        # Bundled North Texas fields are filtered out when home is in London
+        # Bundled fields are filtered out when home is far away (London)
         self.assertEqual(S.load_nearby_airports(51.5074, -0.1278), [])
-        self.assertTrue(len(S.load_nearby_airports(33.0200, -96.8200)) >= 4)
+        # Custom DATA_DIR/nearby_airports.json override loads local fields within 80 mi
+        custom = S.DATA_DIR / "nearby_airports.json"
+        custom.write_text(json.dumps({"airports": [
+            {"code": "LGA", "lat": 40.7772, "lon": -73.8726, "elev_ft": 21, "metar": "KLGA"},
+            {"code": "LAX", "lat": 33.9425, "lon": -118.408, "elev_ft": 125, "metar": "KLAX"},
+        ]}), "utf-8")
+        try:
+            near_nyc = S.load_nearby_airports(40.7128, -74.0060)
+            self.assertEqual([a["code"] for a in near_nyc], ["LGA"])
+        finally:
+            custom.unlink(missing_ok=True)
 
         orig_stations, orig_nearby = S.METAR_STATIONS, S.NEARBY
         try:

@@ -1,142 +1,69 @@
 {
-  "source": "OurAirports airports.csv and runways.csv (FAA-derived for U.S. airports)",
-  "retrieved": "2026-12-05",
+  "source": "OurAirports airports.csv and runways.csv (FAA-derived sample for NYC demo)",
+  "retrieved": "2026-12-13",
   "source_urls": [
     "https://davidmegginson.github.io/ourairports-data/airports.csv",
     "https://davidmegginson.github.io/ourairports-data/runways.csv"
   ],
   "airports": [
     {
-      "code": "T31",
-      "ident": "KT31",
-      "icao": null,
-      "name": "Aero Country Airport",
-      "city": "McKinney",
-      "lat": 33.2085,
-      "lon": -96.7422,
-      "elev_ft": 792,
-      "metar": "KTKI",
-      "metar_note": "T31 has no weather station; using McKinney National (KTKI)",
+      "code": "LGA",
+      "ident": "KLGA",
+      "icao": "KLGA",
+      "name": "LaGuardia Airport",
+      "city": "New York",
+      "lat": 40.7772,
+      "lon": -73.8726,
+      "elev_ft": 21,
+      "metar": "KLGA",
       "runways": [
-        {
-          "ident": "17/35",
-          "le": [
-            33.21440124511719,
-            -96.74189758300781
-          ],
-          "he": [
-            33.20249938964844,
-            -96.74189758300781
-          ]
-        }
+        { "ident": "04/22", "le": [40.7689, -73.8825], "he": [40.7844, -73.8673] },
+        { "ident": "13/31", "le": [40.7819, -73.8861], "he": [40.7720, -73.8617] }
       ]
     },
     {
-      "code": "TKI",
-      "ident": "KTKI",
-      "icao": "KTKI",
-      "name": "McKinney National Airport",
-      "city": "McKinney",
-      "lat": 33.177898,
-      "lon": -96.5905,
-      "elev_ft": 585,
-      "metar": "KTKI",
+      "code": "TEB",
+      "ident": "KTEB",
+      "icao": "KTEB",
+      "name": "Teterboro Airport",
+      "city": "Teterboro",
+      "lat": 40.8501,
+      "lon": -74.0608,
+      "elev_ft": 9,
+      "metar": "KTEB",
       "runways": [
-        {
-          "ident": "18/36",
-          "le": [
-            33.186681,
-            -96.588344
-          ],
-          "he": [
-            33.16745,
-            -96.589189
-          ]
-        }
+        { "ident": "01/19", "le": [40.8405, -74.0609], "he": [40.8597, -74.0609] },
+        { "ident": "06/24", "le": [40.8453, -74.0686], "he": [40.8549, -74.0510] }
       ]
     },
     {
-      "code": "ADS",
-      "ident": "KADS",
-      "icao": "KADS",
-      "name": "Addison Airport",
-      "city": "Addison",
-      "lat": 32.9686012268,
-      "lon": -96.8364028931,
-      "elev_ft": 644,
-      "metar": "KADS",
+      "code": "EWR",
+      "ident": "KEWR",
+      "icao": "KEWR",
+      "name": "Newark Liberty International Airport",
+      "city": "Newark",
+      "lat": 40.6925,
+      "lon": -74.1687,
+      "elev_ft": 18,
+      "metar": "KEWR",
       "runways": [
-        {
-          "ident": "16/34",
-          "le": [
-            32.977798,
-            -96.8405
-          ],
-          "he": [
-            32.959301,
-            -96.832397
-          ]
-        }
+        { "ident": "04L/22R", "le": [40.6788, -74.1795], "he": [40.7064, -74.1636] },
+        { "ident": "04R/22L", "le": [40.6774, -74.1763], "he": [40.7031, -74.1615] }
       ]
     },
     {
-      "code": "DTO",
-      "ident": "KDTO",
-      "icao": "KDTO",
-      "name": "Denton Enterprise Airport",
-      "city": "Denton",
-      "lat": 33.201769,
-      "lon": -97.197983,
-      "elev_ft": 643,
-      "metar": "KDTO",
+      "code": "FRG",
+      "ident": "KFRG",
+      "icao": "KFRG",
+      "name": "Republic Airport",
+      "city": "Farmingdale",
+      "lat": 40.7288,
+      "lon": -73.4134,
+      "elev_ft": 82,
+      "metar": "KFRG",
       "runways": [
-        {
-          "ident": "18L/36R",
-          "le": [
-            33.211718,
-            -97.197738
-          ],
-          "he": [
-            33.192501,
-            -97.198196
-          ]
-        },
-        {
-          "ident": "18R/36L",
-          "le": [
-            33.208641,
-            -97.200554
-          ],
-          "he": [
-            33.194895,
-            -97.200853
-          ]
-        }
-      ]
-    },
-    {
-      "code": "52F",
-      "ident": "K52F",
-      "icao": null,
-      "name": "Northwest Regional Airport",
-      "city": "Roanoke",
-      "lat": 33.051575,
-      "lon": -97.232051,
-      "elev_ft": 643,
-      "metar": null,
-      "aka": "Aero Valley",
-      "runways": [
-        {
-          "ident": "17/35",
-          "le": [
-            33.0546989440918,
-            -97.2322006225586
-          ],
-          "he": [
-            33.04499816894531,
-            -97.2322006225586
-          ]
-        }
+        { "ident": "14/32", "le": [40.7358, -73.4216], "he": [40.7219, -73.4060] },
+        { "ident": "01/19", "le": [40.7216, -73.4133], "he": [40.7366, -73.4133] }
       ]
     }
   ]
