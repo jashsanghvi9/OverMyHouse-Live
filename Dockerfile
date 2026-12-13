@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 RUN useradd --create-home --uid 1000 app && mkdir -p /data && chown app:app /data
 WORKDIR /app
 COPY server.py routes.py http_pool.py dfw_flow.py owners.py nearby_airports.json .
