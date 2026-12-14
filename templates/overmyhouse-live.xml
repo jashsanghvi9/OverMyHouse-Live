@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.3.0</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
@@ -12,7 +12,7 @@
 
 OverMyHouse (OverMyHouse-Live) — A lightweight, zero-hardware live flight radar map, ceiling projector view, 3D backyard viewer, Global RainViewer &amp; US NEXRAD weather radar, live ISS / Tiangong / Hubble satellite pass tracker, and real-time sky observatory. Tracks watched flights with airport pickup "Leave by" countdowns, private jet owner lookups, Metric &amp; Imperial units, and real-time planets, constellations, and meteor showers — all in a hardened ~50 MB read-only container.
 
-Your home coordinates stay on your server. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km).</Overview>
+Your home coordinates stay on your server, except for map and radar tiles your browser loads and the optional drive-time feature. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km).</Overview>
   <Category>Tools:Utilities HomeAutomation: Status:Stable</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/overmyhouse-live.xml</TemplateURL>

@@ -8,6 +8,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>OverMyHouse — Live Flight Radar, Weather &amp; Sky Observatory</title>
+  <meta name="description" content="Live flight radar map, ceiling projector view, 3D backyard viewer, global storm radar, ISS/Tiangong/Hubble passes, and real-time sky observatory — self-hosted with zero hardware.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="OverMyHouse — Live Flight Radar, Weather &amp; Sky Observatory">
+  <meta property="og:description" content="Live flight radar map, ceiling projector view, 3D backyard viewer, global weather radar, and real-time sky observatory. Self-hosted with zero hardware required.">
+  <meta name="twitter:card" content="summary">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/vendor/fonts.css">
@@ -66,18 +71,19 @@
     <div id="console-stack">
       <section id="controls" aria-label="Controls">
         <form id="watch-form" autocomplete="off">
-          <label for="q">Watch a friend's flight</label>
+          <label for="q">Watch a friend's flight <span class="demo-disabled-hint" hidden>Disabled in demo</span></label>
           <input id="q" name="q" placeholder="AA1234, N123AB or hex" maxlength="14" required spellcheck="false" autocapitalize="characters">
           <input id="label" name="label" placeholder="Label (Mom)" maxlength="40">
           <button type="submit">Watch</button>
         </form>
         <p id="form-error" role="alert" hidden></p>
-        <div class="row">
+        <div class="row" id="toll-row">
           <span>Leave-by uses</span>
           <div class="seg" role="group" aria-label="Drive route for the leave-by hint">
             <button type="button" id="t-tolls" aria-pressed="true">With tolls</button>
             <button type="button" id="t-no" aria-pressed="false">No tolls</button>
           </div>
+          <span class="demo-disabled-hint" hidden>Disabled in demo</span>
         </div>
         <div class="row">
           <span>Units</span>
@@ -97,6 +103,7 @@
           <label for="rot">Room rotation</label>
           <input id="rot" type="range" min="0" max="355" step="5" value="0">
           <output id="rot-out" for="rot">0°</output>
+          <span class="demo-disabled-hint" hidden>Disabled in demo</span>
           <p class="hint">Sky view: point the top of the image toward the real direction the N label shows. Turn this until the labels match your room (top wall faces east? set 90°).</p>
         </div>
         <div class="row" id="util-row">
@@ -108,6 +115,7 @@
             <span id="radius-unit">mi</span>
           </span>
           <button type="button" id="drive-open" class="link-btn">Drive time source</button>
+          <span class="demo-disabled-hint" id="drive-demo-hint" hidden>Disabled in demo</span>
           <a id="kiosk-link" href="?kiosk=1">Kiosk mode</a>
         </div>
         <p class="shortcuts" aria-hidden="true">Keys: <kbd>1</kbd>–<kbd>3</kbd> view · <kbd>W</kbd> radar · <kbd>S</kbd> sky guide · <kbd>H</kbd> controls · <kbd>O</kbd> recent · <kbd>F</kbd> fullscreen · <kbd>R</kbd> reset</p>
@@ -239,6 +247,7 @@
       </form>
     </dialog>
 
+    <!-- DEMO_UI -->
     <footer id="legend">
       <span class="leg-item"><span class="dot landing"></span><span id="leg-approach">Approach</span></span>
       <span class="leg-item"><span class="dot plain"></span>Other</span>

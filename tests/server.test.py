@@ -1136,6 +1136,86 @@ class PortabilityConfigTests(unittest.TestCase):
             S.LOCAL_ADSB_URL, S.http_json, S.sticky = orig_url, orig_http, orig_sticky
             S.METAR_STATIONS, S.NEARBY = orig_stations, orig_nearby
 
+    def test_demo_mode_html_modal_badge_and_no_cookies(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        orig_demo, orig_ro = S.DEMO_MODE, S.READ_ONLY
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            port = srv.server_address[1]
+
+            def fetch(method, path, body=None, headers=None):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request(method, path, body, headers or {})
+                r = c.getresponse()
+                data = r.read().decode("utf-8", "replace")
+                hdrs = {k.lower(): v for k, v in r.getheaders()}
+                c.close()
+                return r.status, hdrs, data
+
+            # 1. DEMO_MODE off (default): no modal/badge in HTML, link-preview meta tags present, no cookies
+            S.DEMO_MODE = False
+            S.READ_ONLY = False
+            st, hdrs, html = fetch("GET", "/")
+            self.assertEqual(st, 200)
+            self.assertNotIn("set-cookie", hdrs)
+            self.assertIn("<title>OverMyHouse", html)
+            self.assertIn('property="og:title"', html)
+            self.assertIn('property="og:description"', html)
+            self.assertNotIn('id="demo-modal"', html)
+            self.assertNotIn('id="demo-badge"', html)
+            self.assertNotIn("<!-- DEMO_UI -->", html)
+
+            for ep in ("/health", "/healthz"):
+                st_h, hdrs_h, body_h = fetch("GET", ep)
+                self.assertEqual(st_h, 200)
+                self.assertNotIn("set-cookie", hdrs_h)
+                self.assertTrue(json.loads(body_h)["ok"])
+
+            # 2. DEMO_MODE on + READ_ONLY on: modal + badge + credits present, meta tags intact, no cookies
+            S.DEMO_MODE = True
+            S.READ_ONLY = True
+            st, hdrs, html = fetch("GET", "/")
+            self.assertEqual(st, 200)
+            self.assertNotIn("set-cookie", hdrs)
+            self.assertIn("<title>OverMyHouse", html)
+            self.assertIn('property="og:title"', html)
+            self.assertIn('property="og:description"', html)
+            self.assertIn('<dialog id="demo-modal"', html)
+            self.assertIn('id="demo-badge"', html)
+            self.assertIn("Demo · NYC · read-only", html)
+            self.assertIn("I understand — show me the sky", html)
+            self.assertIn("Not for navigation, aviation or safety use", html)
+            self.assertIn("Not affiliated with the FAA", html)
+            for credit in ("adsb.lol", "adsb.fi", "airplanes.live", "aviationweather.gov", "rainviewer.com", "ourairports.com", "#disclaimer"):
+                self.assertIn(credit, html)
+
+            # /api/meta reports demo_mode and sets no cookies; writes return "Disabled in demo"
+            st_m, hdrs_m, body_m = fetch("GET", "/api/meta")
+            self.assertEqual(st_m, 200)
+            self.assertNotIn("set-cookie", hdrs_m)
+            self.assertTrue(json.loads(body_m)["demo_mode"])
+
+            st_p, hdrs_p, body_p = fetch(
+                "POST", "/api/settings", json.dumps({"rot": 90}),
+                {"Content-Type": "application/json", "X-Requested-With": "overhead"},
+            )
+            self.assertEqual(st_p, 403)
+            self.assertNotIn("set-cookie", hdrs_p)
+            self.assertEqual(json.loads(body_p)["error"], "Disabled in demo")
+
+            # /health and /healthz unchanged and cookie-free in demo mode
+            for ep in ("/health", "/healthz"):
+                st_h, hdrs_h, body_h = fetch("GET", ep)
+                self.assertEqual(st_h, 200)
+                self.assertNotIn("set-cookie", hdrs_h)
+                self.assertTrue(json.loads(body_h)["ok"])
+        finally:
+            S.DEMO_MODE, S.READ_ONLY = orig_demo, orig_ro
+            srv.shutdown(); srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

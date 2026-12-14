@@ -68,7 +68,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.3.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -123,6 +123,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `UNITS` | `imperial` | Default display units: `imperial` (`ft`, `mi`, `kt`, `°F`) or `metric` (`m`, `km`, `km/h`, `°C`). Also toggleable live in **Controls**. |
 | `RADAR_PROVIDER` | `auto` | Weather radar tiles: `auto` (US NWS NEXRAD inside US coverage, Global **RainViewer** worldwide), `rainviewer`, or `nexrad`. Also switchable live in **Controls**. |
 | `READ_ONLY` | `0` | Set to `1` to block all `POST`/`DELETE` mutations and hide edit controls (ideal for shared/public kiosks). |
+| `DEMO_MODE` | `0` | Set to `1` (alongside `READ_ONLY=1`) on public demo instances to show the accessible welcome `<dialog>`, persistent `Demo · NYC · read-only` corner pill, and `"Disabled in demo"` hints. Off by default for self-hosters. |
 | `SSE_MAX_CLIENTS` | `16` | Maximum simultaneous `/api/events` SSE browser streams accepted by the server. |
 | `HA_PUSH`, `HA_URL`, `HA_TOKEN` | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. |
 
@@ -189,10 +190,23 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 
 ## 🔒 Privacy, Security & Good-Citizen Etiquette
 
-- **Privacy:** Your home coordinates stay on your server. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km). Distance, bearing, and overhead calculations always use your exact local coordinates.
+- **Privacy:** Your home coordinates stay on your server, except for map and radar tiles your browser loads and the optional drive-time feature. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km). Distance, bearing, and overhead calculations always use your exact local coordinates.
 - **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Want to host a hardened, stateless public demo like [overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com)? See **[Running a Public Demo (`docs/public-demo.md`)](docs/public-demo.md)**.
 - **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
 - **Respect community aviation feeds & ODbL attribution:** OverMyHouse queries free community-run services (`adsb.lol` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/), `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It uses a gentle 10 s shared poll across all open tabs (with 30 fps client dead-reckoning), backs off on HTTP 429, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). If you run 24/7, set `ADSB_LOL_API_KEY` (free feeder/ad-hoc key) or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
+
+---
+
+## ⚠️ Disclaimer
+
+- **Public demo:** [overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com) is a public demo of OverMyHouse, a self-hosted app that shows the planes above your home. It is fixed on New York (JFK) and read-only: settings, location, and anything you change are disabled or won't be saved.
+- **Not for navigation or safety use:** Flight, weather, and radar data come from public community sources and can be delayed, incomplete, or wrong. **Do not use OverMyHouse for navigation, aviation, or safety-critical decisions.**
+- **No affiliation:** OverMyHouse is an independent open-source hobby project and is **not affiliated with the FAA, any airline, or any airport**.
+- **Privacy (demo & self-hosted):** The public demo does not use your location, sets no cookies, and has no analytics. Self-hosted instances keep your home coordinates on your own server — except for map and radar tiles your browser loads and the optional drive-time feature — with zero telemetry, querying public flight/weather feeds only around your general area (rounded to about 10 km).
+- **Data source credits & licenses:**
+  - Aircraft positions & routes: [adsb.lol](https://www.adsb.lol) ([ODbL 1.0](https://opendatacommons.org/licenses/odbl/)), [adsb.fi](https://adsb.fi) (ODbL), [airplanes.live](https://airplanes.live), [adsbdb.com](https://www.adsbdb.com), [hexdb.io](https://hexdb.io)
+  - Weather & radar: [aviationweather.gov](https://aviationweather.gov) (NOAA / NWS Public Domain), [RainViewer](https://www.rainviewer.com), [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu) (NWS NEXRAD)
+  - Airport & map data: [OurAirports](https://ourairports.com) (Public Domain), [OpenStreetMap](https://www.openstreetmap.org/copyright) (© contributors, ODbL), [CelesTrak](https://celestrak.org)
 
 ---
 

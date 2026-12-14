@@ -45,6 +45,9 @@ OWNER_MEM_MAX = int(os.environ.get("OWNER_MEM_MAX", str(owners_lib.MEM_MAX)))
 START_TIME = time.time()
 PORT = int(os.environ.get("PORT", "8080"))
 READ_ONLY = os.environ.get("READ_ONLY", "0").strip().lower() in ("1", "true", "yes")
+DEMO_MODE = os.environ.get("DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
+DEMO_ACK_VERSION = "2026-12-14"
+DEMO_REPO_URL = "https://github.com/jashsanghvi9/OverMyHouse-Live"
 
 
 def parse_units(raw):
@@ -77,7 +80,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.3.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.4.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -1729,6 +1732,7 @@ def build_meta():
         "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
         "hub": HUB,
         "read_only": READ_ONLY,
+        "demo_mode": DEMO_MODE,
         "units": UNITS,
         "radar_default": RADAR_DEFAULT,
         "airports": {k: {"lat": v[0], "lon": v[1], "name": v[2]} for k, v in AIRPORTS.items()},
@@ -1826,7 +1830,7 @@ def build_state(compact=False):
             out.append(item_out)
         state = {
             "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
-            "hub": HUB, "read_only": READ_ONLY, "units": UNITS,
+            "hub": HUB, "read_only": READ_ONLY, "demo_mode": DEMO_MODE, "units": UNITS,
             "settings": settings, "drive": drive_public(pref),
             "dfw_flow": dfw_flow_state,
             "default_radius_mi": DEFAULT_RADIUS_MI, "max_radius_mi": FETCH_RADIUS_MI,
@@ -1866,6 +1870,52 @@ def ha_push_loop():
                 last = sig
         except Exception:
             pass
+
+
+def render_demo_ui():
+    """Return the accessible welcome <dialog> and corner badge HTML only when DEMO_MODE=1."""
+    if not DEMO_MODE:
+        return ""
+    repo = DEMO_REPO_URL
+    return (
+        '<button type="button" id="demo-badge" class="demo-badge" '
+        'aria-haspopup="dialog" aria-controls="demo-modal" title="About this public demo">'
+        'Demo · NYC · read-only</button>\n'
+        f'    <dialog id="demo-modal" class="demo-modal" data-ack-version="{DEMO_ACK_VERSION}" '
+        'aria-labelledby="demo-modal-title" aria-describedby="demo-modal-lead">\n'
+        '      <div class="demo-card">\n'
+        '        <div class="demo-kicker"><span class="demo-dot" aria-hidden="true"></span>Public Demo · NYC / JFK</div>\n'
+        '        <h2 id="demo-modal-title">Welcome to OverMyHouse</h2>\n'
+        '        <p id="demo-modal-lead" class="demo-lead">This is a public demo of OverMyHouse, a self-hosted app that shows the planes above your home.</p>\n'
+        '        <ul class="demo-points">\n'
+        '          <li>It\u2019s fixed on New York (JFK) and read-only: settings, location and anything you change are disabled or won\u2019t be saved.</li>\n'
+        '          <li><strong>Not for safety use:</strong> Flight, weather and radar data come from public community sources and can be delayed, incomplete or wrong. Not for navigation, aviation or safety use.</li>\n'
+        '          <li>Not affiliated with the FAA, any airline or airport.</li>\n'
+        '          <li><strong>Privacy:</strong> this demo doesn\u2019t use your location, sets no cookies and has no analytics.</li>\n'
+        f'          <li>Want it for your own home? Install it from Unraid Community Apps or <a href="{repo}#readme" target="_blank" rel="noopener noreferrer">GitHub</a>.</li>\n'
+        '        </ul>\n'
+        '        <p class="demo-credits">Data: '
+        '<a href="https://www.adsb.lol" target="_blank" rel="noopener noreferrer">adsb.lol</a> '
+        '(<a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noopener noreferrer">ODbL 1.0</a>) · '
+        '<a href="https://adsb.fi" target="_blank" rel="noopener noreferrer">adsb.fi</a> (ODbL) · '
+        '<a href="https://airplanes.live" target="_blank" rel="noopener noreferrer">airplanes.live</a> · '
+        '<a href="https://aviationweather.gov" target="_blank" rel="noopener noreferrer">aviationweather.gov</a> (NOAA/NWS) · '
+        '<a href="https://www.rainviewer.com" target="_blank" rel="noopener noreferrer">RainViewer</a> · '
+        '<a href="https://ourairports.com" target="_blank" rel="noopener noreferrer">OurAirports</a> (Public Domain) · '
+        '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">&copy; OpenStreetMap</a> · '
+        f'<a href="{repo}#disclaimer" target="_blank" rel="noopener noreferrer">Full disclaimer</a></p>\n'
+        '        <div class="demo-actions">\n'
+        '          <button type="button" id="demo-accept" class="dlg-btn primary demo-accept" autofocus>I understand \u2014 show me the sky</button>\n'
+        '        </div>\n'
+        '      </div>\n'
+        '    </dialog>'
+    )
+
+
+def render_index_html(raw_bytes):
+    """Inject DEMO_MODE markup when enabled; leave self-hosted HTML completely clean when off."""
+    text = raw_bytes.decode("utf-8")
+    return text.replace("<!-- DEMO_UI -->", render_demo_ui()).encode("utf-8")
 
 
 # ---- HTTP -------------------------------------------------------------------
@@ -1989,7 +2039,10 @@ class H(BaseHTTPRequestHandler):
         f = (STATIC / rel).resolve()
         if STATIC.resolve() not in f.parents or not f.is_file():
             return self.js(404, {"error": "not found"})
-        self.send(200, f.read_bytes(), TYPES.get(f.suffix, "application/octet-stream"))
+        raw = f.read_bytes()
+        if rel == "index.html":
+            raw = render_index_html(raw)
+        self.send(200, raw, TYPES.get(f.suffix, "application/octet-stream"))
 
     def deny(self, msg="forbidden"):
         """403 that also closes the connection, so an unread request body can't be parsed as the next request
@@ -2017,7 +2070,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if READ_ONLY:
-            return self.deny("read-only mode")
+            return self.deny("Disabled in demo" if DEMO_MODE else "read-only mode")
         if self.path.split("?", 1)[0] == "/api/drive-config":
             if not self.same_origin():
                 return self.deny()
@@ -2091,7 +2144,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         if READ_ONLY:
-            return self.deny("read-only mode")
+            return self.deny("Disabled in demo" if DEMO_MODE else "read-only mode")
         m = re.fullmatch(r"/api/watch/([0-9a-f]{8})", self.path.split("?", 1)[0])
         if not m:
             return self.js(404, {"error": "not found"})

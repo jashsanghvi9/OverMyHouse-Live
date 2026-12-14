@@ -1068,6 +1068,7 @@ function setView(v, push) {
   $('fpv-bar').hidden = v !== 'fpv' || kiosk;
   $('wx-key').hidden = !radarOn || v !== 'map';
   syncSkyGuide();
+  syncDemoBadgeVisibility();
   Sky.setActive(v === 'sky');
   Fpv.setActive(v === 'fpv');
   if (v === 'map') { map.invalidateSize(); if (!zoomedOut && !routeFitted) fitRadius(); }
@@ -1138,7 +1139,11 @@ function frame(ts) {
 
 function applyState(raw) {
   const d = metaCache ? { ...metaCache, ...raw, airports: raw.airports || metaCache.airports, nearby: raw.nearby || metaCache.nearby, dfw_flow: raw.dfw_flow !== undefined ? raw.dfw_flow : metaCache.dfw_flow } : raw;
-  document.body.classList.toggle('read-only', Boolean(d.read_only));
+  const isRo = Boolean(d.read_only);
+  const isDemo = Boolean(d.demo_mode || demoModal);
+  document.body.classList.toggle('read-only', isRo);
+  document.body.classList.toggle('demo-mode', isDemo);
+  syncDemoControls(isDemo, isRo);
   if (!built && d.home && d.airports) {
     buildStatic(d);
     if (!unitsFromUser && d.units) setUnits(d.units, false);
@@ -1162,6 +1167,11 @@ async function fetchMeta() {
     const r = await fetch('/api/meta', { cache: 'no-store' });
     if (!r.ok) return;
     metaCache = await r.json();
+    const isRo = Boolean(metaCache.read_only);
+    const isDemo = Boolean(metaCache.demo_mode || demoModal);
+    document.body.classList.toggle('read-only', isRo);
+    document.body.classList.toggle('demo-mode', isDemo);
+    syncDemoControls(isDemo, isRo);
     if (lastState) applyState(lastState);
   } catch (_) {}
 }
@@ -1272,14 +1282,18 @@ for (const [id, v] of [['rx-rv', 'rainviewer'], ['rx-nx', 'nexrad']]) {
 setRadarProvider(radarProvider, false);
 
 for (const [id, v] of [['t-tolls', 'tolls'], ['t-no', 'no_tolls']]) {
-  $(id).addEventListener('click', () => api('POST', '/api/settings', { toll_pref: v }).then(() => {
-    $('t-tolls').setAttribute('aria-pressed', String(v === 'tolls'));
-    $('t-no').setAttribute('aria-pressed', String(v === 'no_tolls'));
-  }).catch(() => {}));
+  $(id).addEventListener('click', () => {
+    if (document.body.classList.contains('demo-mode') && document.body.classList.contains('read-only')) return;
+    api('POST', '/api/settings', { toll_pref: v }).then(() => {
+      $('t-tolls').setAttribute('aria-pressed', String(v === 'tolls'));
+      $('t-no').setAttribute('aria-pressed', String(v === 'no_tolls'));
+    }).catch(() => {});
+  });
 }
 
 let rotTimer = 0;
 $('rot').addEventListener('input', (e) => {
+  if (document.body.classList.contains('demo-mode') && document.body.classList.contains('read-only')) return;
   rotOverride = Number(e.target.value); rotServer = rotOverride; applyRot(); updateKioskLink(); clearTimeout(rotTimer);
   rotTimer = setTimeout(() => { api('POST', '/api/settings', { rot: rotOverride }).then(() => { rotOverride = null; updateKioskLink(); }).catch(() => {}); }, 400);
 });
@@ -1289,7 +1303,7 @@ document.addEventListener('keydown', (e) => {
   if (kiosk || e.metaKey || e.ctrlKey || e.altKey) return;
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if ($('detail').open) return;
+  if ($('detail').open || (demoModal && demoModal.open)) return;
   const k = e.key.toLowerCase();
   if (k === '1') setView('sky', true);
   else if (k === '2') setView('fpv', true);
@@ -1386,6 +1400,7 @@ async function loadDrive() {
   return r.json();
 }
 $('drive-open').addEventListener('click', async () => {
+  if (document.body.classList.contains('demo-mode') && document.body.classList.contains('read-only')) return;
   try { fillDrive(await loadDrive()); } catch (ex) { $('drive-status').textContent = ex.message; }
   driveDlg.showModal();
 });
@@ -1531,6 +1546,100 @@ $('sky-guide-list').addEventListener('click', (e) => {
 setInterval(() => {
   if (skyGuideOpen && !kiosk && (view === 'sky' || view === 'fpv')) renderSkyGuide(false);
 }, 30000);
+
+// ---- public demo welcome modal & persistent corner badge (only present when DEMO_MODE=1) ----
+const demoModal = $('demo-modal');
+const demoBadge = $('demo-badge');
+const demoAccept = $('demo-accept');
+let demoBadgeTimer = 0;
+
+function isDemoAcked() {
+  if (!demoModal) return true;
+  const ver = demoModal.dataset.ackVersion || '1';
+  try { return localStorage.getItem('omh_demo_ack') === ver; } catch (_) { return false; }
+}
+
+function saveDemoAck() {
+  if (!demoModal) return;
+  const ver = demoModal.dataset.ackVersion || '1';
+  try { localStorage.setItem('omh_demo_ack', ver); } catch (_) {}
+}
+
+function syncDemoControls(isDemo, isReadOnly) {
+  const lockDemo = Boolean(isDemo && isReadOnly);
+  for (const id of ['q', 'label', 't-tolls', 't-no', 'rot', 'drive-open']) {
+    const el = $(id);
+    if (!el) continue;
+    el.disabled = lockDemo;
+    if (lockDemo) {
+      el.setAttribute('aria-disabled', 'true');
+      el.title = 'Disabled in demo';
+    } else {
+      el.removeAttribute('aria-disabled');
+      if (el.title === 'Disabled in demo') el.removeAttribute('title');
+    }
+  }
+  const watchBtn = document.querySelector('#watch-form button[type="submit"]');
+  if (watchBtn) {
+    watchBtn.disabled = lockDemo;
+    if (lockDemo) watchBtn.title = 'Disabled in demo';
+    else if (watchBtn.title === 'Disabled in demo') watchBtn.removeAttribute('title');
+  }
+  for (const h of document.querySelectorAll('.demo-disabled-hint')) {
+    h.hidden = !lockDemo;
+  }
+}
+
+function syncDemoBadgeVisibility() {
+  if (!demoBadge) return;
+  clearTimeout(demoBadgeTimer);
+  demoBadge.classList.remove('autohide');
+  if ((view === 'sky' || kiosk || flipped) && !(demoModal && demoModal.open)) {
+    demoBadgeTimer = setTimeout(() => {
+      if (demoBadge && (view === 'sky' || kiosk || flipped) && !(demoModal && demoModal.open)) {
+        demoBadge.classList.add('autohide');
+      }
+    }, 5000);
+  }
+}
+
+if (demoModal) {
+  document.body.classList.add('demo-mode');
+  if (demoAccept) {
+    demoAccept.addEventListener('click', () => {
+      saveDemoAck();
+      if (demoModal.open) demoModal.close();
+      syncDemoBadgeVisibility();
+    });
+  }
+  demoModal.addEventListener('cancel', (e) => {
+    if (!isDemoAcked()) e.preventDefault();
+  });
+  demoModal.addEventListener('click', (e) => {
+    if (e.target === demoModal && isDemoAcked()) demoModal.close();
+  });
+  demoModal.addEventListener('close', syncDemoBadgeVisibility);
+  if (demoBadge) {
+    demoBadge.addEventListener('click', () => {
+      if (!demoModal.open) demoModal.showModal();
+      clearTimeout(demoBadgeTimer);
+      demoBadge.classList.remove('autohide');
+    });
+    for (const evName of ['pointermove', 'touchstart']) {
+      document.addEventListener(evName, () => {
+        if (view === 'sky' || kiosk || flipped) syncDemoBadgeVisibility();
+      }, { passive: true });
+    }
+    demoBadge.addEventListener('focus', () => {
+      clearTimeout(demoBadgeTimer);
+      demoBadge.classList.remove('autohide');
+    });
+    demoBadge.addEventListener('blur', syncDemoBadgeVisibility);
+  }
+  if (!isDemoAcked()) {
+    try { demoModal.showModal(); } catch (_) {}
+  }
+}
 
 setView(view, false);
 setRadar(radarOn, false);

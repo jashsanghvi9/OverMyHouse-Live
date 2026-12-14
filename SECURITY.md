@@ -29,16 +29,16 @@ Verify both attestations with the [GitHub CLI (`gh`)](https://cli.github.com/):
 
 ```sh
 # 1. Verify SLSA build provenance (confirms the image was built from this repository)
-gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:1.3.0 \
+gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0 \
   --owner jashsanghvi9
 
 # 2. Verify the attached SPDX SBOM attestation
-gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:1.3.0 \
+gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0 \
   --owner jashsanghvi9 \
   --predicate-type https://spdx.dev/Document
 ```
 
-You can also inspect a pinned digest (`@sha256:...`) in place of `:1.3.0`.
+You can also inspect a pinned digest (`@sha256:...`) in place of `:1.4.0`.
 
 ---
 

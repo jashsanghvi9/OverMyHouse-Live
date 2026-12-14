@@ -8,7 +8,7 @@ OverMyHouse is designed primarily for private self-hosting (LAN, VPN/Tailscale, 
 
 ## Hardening Checklist
 
-1. **Disable all writes in the app (`READ_ONLY=1`)** — blocks `POST`/`DELETE` endpoints (`/api/watch`, `/api/settings`, `/api/drive-config`) and hides edit controls in the UI.
+1. **Disable all writes (`READ_ONLY=1`) and enable the demo welcome screen (`DEMO_MODE=1`)** — blocks `POST`/`DELETE` endpoints (`/api/watch`, `/api/settings`, `/api/drive-config`), marks disabled controls clearly as `"Disabled in demo"`, shows the accessible one-click welcome `<dialog>` (stored only in browser `localStorage`, zero cookies), and displays the persistent `Demo · NYC · read-only` badge (auto-hides in Ceiling View).
 2. **Read-only root filesystem (`read_only: true`)** — prevents any writes inside the container layer.
 3. **Drop all Linux capabilities (`cap_drop: [ALL]`) & block privilege escalation (`no-new-privileges:true`)**.
 4. **Run as non-root (`user: "1000:1000"`)** — matches the container's built-in unprivileged user.
@@ -28,7 +28,7 @@ Save as `docker-compose.demo.yml` (contains no secrets — attach only your reve
 ```yaml
 services:
   overmyhouse-demo:
-    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.3.0
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0
     container_name: overmyhouse-demo
     restart: unless-stopped
     user: "1000:1000"
@@ -50,6 +50,7 @@ services:
       HOME_ELEV_M: "10"
       HOME_AIRPORT_CODE: "JFK"
       READ_ONLY: "1"
+      DEMO_MODE: "1"
       SSE_MAX_CLIENTS: "32"
       POLL_SEC: "10"
       POLL_MAX_SEC: "30"
