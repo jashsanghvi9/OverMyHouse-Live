@@ -65,11 +65,11 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK -e HOME_AIRPORT_LAT=40.6413 -e HOME_AIRPORT_LON=-73.7781 \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.1.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.1.1
 ```
 
 ### Option C: Unraid
-An Unraid Community Applications template is included at [`unraid/overmyhouse-live.xml`](unraid/overmyhouse-live.xml). Map `/mnt/user/appdata/overmyhouse-live` → `/data` (owned by `1000:1000`), set `HOME_LAT` & `HOME_LON`, and start the container.
+An Unraid Community Applications template is included at [`templates/overmyhouse-live.xml`](templates/overmyhouse-live.xml) (with [`ca_profile.xml`](ca_profile.xml) at the repo root). Map `/mnt/user/appdata/overmyhouse-live` → `/data` (owned by `1000:1000`), set `HOME_LAT` & `HOME_LON`, and start the container.
 
 ### Option D: Local Python (No Docker Needed)
 Requires Python 3.10+ (stdlib only — zero `pip install`):

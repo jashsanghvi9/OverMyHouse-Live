@@ -13,7 +13,8 @@ docs/
 scripts/
 tests/
 host/
-unraid/
+templates/
+ca_profile.xml
 __pycache__/
 *.pyc
 *.pyo

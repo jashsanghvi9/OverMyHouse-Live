@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Maintainer>
+  <Icon>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/icon.png</Icon>
+  <Profile>
+    Creator and maintainer of OverMyHouse — a lightweight, hardened, zero-hardware live flight radar, global weather radar, and real-time sky observatory for self-hosters and Unraid users.
+  </Profile>
+  <WebPage>https://github.com/jashsanghvi9/OverMyHouse-Live</WebPage>
+</Maintainer>

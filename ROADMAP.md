@@ -32,7 +32,7 @@ This roadmap tracks upcoming security, usability, and observatory features for O
 ---
 
 ## 📣 Phase 3 — Community & Distribution
-- [ ] Submit `unraid/overmyhouse-live.xml` to **Unraid Community Applications (CA)** + publish support thread.
+- [ ] Submit `templates/overmyhouse-live.xml` + `ca_profile.xml` to **Unraid Community Applications (CA)** via `ca.unraid.net`.
 - [ ] Short animated demo GIF + launch showcase for `r/selfhosted`, `r/homelab`, and `r/unRAID`.
 
 ---
