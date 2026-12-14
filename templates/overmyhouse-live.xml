@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.4.1</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>

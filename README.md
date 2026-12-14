@@ -68,7 +68,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.4.1
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -221,6 +221,19 @@ python3 tests/server.test.py
 
 ---
 
+## 🙏 Credit & Attribution
+
+OverMyHouse is MIT-licensed, so you're free to use, fork, and build on it. If you do, please:
+
+- Keep the [`LICENSE`](LICENSE) file and copyright notice *(required by MIT)*.
+- Credit the original with a line like:
+  `Based on OverMyHouse by Jash Sanghvi — https://github.com/jashsanghvi9/OverMyHouse-Live`
+- Use a different name and logo for your fork so people don't confuse it with the original.
+
+*(Only keeping the `LICENSE` file and copyright notice is legally required by MIT; the attribution line and separate fork name/logo are friendly requests.)*
+
+---
+
 ## 📜 License & Credits
 
-Released under the **MIT License** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for bundled library licenses (Leaflet, IBM Plex Mono, Big Shoulders Display) and live data attributions.
+Released under the **MIT License** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for bundled library licenses (Leaflet, IBM Plex Mono, Big Shoulders Display) and live data attributions. Interested in contributing? See [`CONTRIBUTING.md`](CONTRIBUTING.md).

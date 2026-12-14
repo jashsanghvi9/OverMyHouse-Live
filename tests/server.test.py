@@ -1216,6 +1216,54 @@ class PortabilityConfigTests(unittest.TestCase):
             S.DEMO_MODE, S.READ_ONLY = orig_demo, orig_ro
             srv.shutdown(); srv.server_close()
 
+    def test_og_preview_meta_image_footer_credit_and_no_latest_ci(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        self.assertEqual(
+            S.request_origin({"Host": "overmyhouse.jashsanghvi.com", "X-Forwarded-Proto": "https"}),
+            "https://overmyhouse.jashsanghvi.com",
+        )
+        # Reject untrusted / injection Host headers cleanly
+        self.assertEqual(S.request_origin({"Host": 'evil.com"><script>'}), "")
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            port = srv.server_address[1]
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/", headers={"Host": "overmyhouse.jashsanghvi.com", "X-Forwarded-Proto": "https"})
+            r = c.getresponse()
+            html = r.read().decode("utf-8")
+            hdrs = {k.lower(): v for k, v in r.getheaders()}
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertNotIn("set-cookie", hdrs)
+            self.assertIn('<meta property="og:url" content="https://overmyhouse.jashsanghvi.com/">', html)
+            self.assertIn('<meta property="og:image" content="https://overmyhouse.jashsanghvi.com/og-preview.png">', html)
+            self.assertIn('<meta name="twitter:image" content="https://overmyhouse.jashsanghvi.com/og-preview.png">', html)
+            self.assertIn('name="twitter:card" content="summary_large_image"', html)
+            self.assertIn("OverMyHouse by Jash Sanghvi", html)
+            self.assertNotIn("<!-- OG_URL_META -->", html)
+
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/og-preview.png")
+            r = c.getresponse()
+            png = r.read()
+            hdrs_p = {k.lower(): v for k, v in r.getheaders()}
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(hdrs_p.get("content-type"), "image/png")
+            self.assertNotIn("set-cookie", hdrs_p)
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        finally:
+            srv.shutdown(); srv.server_close()
+
+        ci_yml = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci-release.yml"
+        if ci_yml.is_file():
+            txt = ci_yml.read_text("utf-8")
+            self.assertIn("latest=false", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 services:
   overmyhouse:
-    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.4.0
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.4.1
     # Uncomment `build: .` (and comment `image:`) to build locally instead:
     # build: .
     container_name: overmyhouse

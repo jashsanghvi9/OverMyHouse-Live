@@ -80,7 +80,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.4.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.4.1 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -1912,9 +1912,43 @@ def render_demo_ui():
     )
 
 
-def render_index_html(raw_bytes):
-    """Inject DEMO_MODE markup when enabled; leave self-hosted HTML completely clean when off."""
+_HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,253}$")
+
+
+def request_origin(headers):
+    """Build a safe scheme://host origin from Host / X-Forwarded-* headers for absolute og:url & og:image."""
+    if not headers:
+        return ""
+    host = (headers.get("X-Forwarded-Host") or headers.get("Host") or "").split(",", 1)[0].strip()
+    if not host or not _HOST_RE.fullmatch(host):
+        return ""
+    proto = (headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+    if proto not in ("http", "https"):
+        proto = "http" if host.startswith(("127.0.0.1", "localhost", "[::1]")) else "https"
+    return f"{proto}://{host}"
+
+
+def render_og_url_meta(headers=None):
+    """Render og:url, og:image, and twitter:image tags so shared links display a rich preview card."""
+    origin = request_origin(headers)
+    img_url = f"{origin}/og-preview.png" if origin else "/og-preview.png"
+    lines = []
+    if origin:
+        lines.append(f'  <meta property="og:url" content="{origin}/">')
+    lines.extend([
+        f'  <meta property="og:image" content="{img_url}">',
+        '  <meta property="og:image:width" content="1200">',
+        '  <meta property="og:image:height" content="630">',
+        '  <meta property="og:image:alt" content="OverMyHouse live flight radar and sky observatory">',
+        f'  <meta name="twitter:image" content="{img_url}">',
+    ])
+    return "\n".join(lines)
+
+
+def render_index_html(raw_bytes, headers=None):
+    """Inject OG preview URLs and optional DEMO_MODE markup; keep self-hosted HTML clean when demo is off."""
     text = raw_bytes.decode("utf-8")
+    text = text.replace("<!-- OG_URL_META -->", render_og_url_meta(headers))
     return text.replace("<!-- DEMO_UI -->", render_demo_ui()).encode("utf-8")
 
 
@@ -2041,7 +2075,7 @@ class H(BaseHTTPRequestHandler):
             return self.js(404, {"error": "not found"})
         raw = f.read_bytes()
         if rel == "index.html":
-            raw = render_index_html(raw)
+            raw = render_index_html(raw, self.headers)
         self.send(200, raw, TYPES.get(f.suffix, "application/octet-stream"))
 
     def deny(self, msg="forbidden"):
