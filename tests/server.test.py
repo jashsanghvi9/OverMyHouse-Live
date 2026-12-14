@@ -979,6 +979,163 @@ class PortabilityConfigTests(unittest.TestCase):
         )
         self.assertEqual(hub_custom["code"], "ZZZ")
 
+    def test_clean_start_empty_and_unwritable_data_dir(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+        import satellites as SAT
+
+        orig = (
+            S.DATA_DIR, S.ROUTE_FILE, S.OWNER_FILE, S.SETTINGS_FILE, S.WATCH_FILE,
+            S.DRIVE_CONFIG_FILE, S.DRIVE_FILE, S.fetch_area, dict(S.cache),
+        )
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="omh-empty-data-") as base:
+                empty_dir = Path(base) / "fresh_data"   # starts non-existent / empty
+                S.DATA_DIR = empty_dir
+                S.ROUTE_FILE = empty_dir / "routes.json"
+                S.OWNER_FILE = empty_dir / "aircraft_owners.json"
+                S.SETTINGS_FILE = empty_dir / "settings.json"
+                S.WATCH_FILE = empty_dir / "watched.json"
+                S.DRIVE_CONFIG_FILE = empty_dir / "drive_config.json"
+                S.DRIVE_FILE = empty_dir / "drive.json"
+                S._settings_cache.update(sig=None, data={"rot": 0.0, "toll_pref": "tolls"})
+                S._watch_cache.update(sig=None, data=[])
+                S._drive_config_cache.update(sig=None, data=None)
+                S.fetch_area = lambda: ("adsb.lol", [{
+                    "hex": "a12345", "flight": "JBU101 ", "r": "N101JB", "t": "A321",
+                    "lat": S.HOME_LAT + 0.05, "lon": S.HOME_LON - 0.05,
+                    "alt_baro": 8500, "gs": 260, "track": 120, "baro_rate": -500,
+                }])
+
+                # Clean start with empty DATA_DIR: no crash, caches empty, feed serves aircraft
+                self.assertTrue(S.ensure_data_dir())
+                S.load_route_cache()
+                S.load_owner_cache()
+                S.refresh(force=True)
+
+                port = srv.server_address[1]
+                for ep in ("/health", "/healthz"):
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c.request("GET", ep)
+                    r = c.getresponse()
+                    body = json.loads(r.read())
+                    c.close()
+                    self.assertEqual(r.status, 200)
+                    self.assertTrue(body["ok"])
+                    self.assertTrue(body["feed_ok"])
+                    self.assertEqual(body["aircraft_count"], 1)
+
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/api/state")
+                r = c.getresponse()
+                st = json.loads(r.read())
+                c.close()
+                self.assertEqual(r.status, 200)
+                self.assertTrue(st["feed_ok"])
+                self.assertEqual(len(st["aircraft"]), 1)
+                self.assertEqual(st["aircraft"][0]["callsign"], "JBU101")
+
+                # Cache files are created on first use and settings persist on a normal disk volume
+                S.remember_route("JBU101", {"short": "BOS→JFK"})
+                S.save_route_cache()
+                S.remember_owner("A12345", {"name": "JetBlue Airways", "short": "JetBlue Airways", "trustee": False})
+                S.save_owner_cache()
+                SAT.reset_cache()
+                SAT.get_satellites(empty_dir, now=10000.0, get=lambda _u: [{
+                    "NORAD_CAT_ID": 25544, "EPOCH": "2026-12-14T00:00:00Z",
+                    "INCLINATION": 51.6, "RA_OF_ASC_NODE": 100.0, "ECCENTRICITY": 0.0007,
+                    "ARG_OF_PERICENTER": 120.0, "MEAN_ANOMALY": 200.0, "MEAN_MOTION": 15.5,
+                }])
+                self.assertTrue(S.ROUTE_FILE.is_file())
+                self.assertTrue(S.OWNER_FILE.is_file())
+                self.assertTrue((empty_dir / "satellites.json").is_file())
+
+                S.save_settings({"rot": 135.0, "toll_pref": "no_tolls"})
+                S._settings_cache.update(sig=None, data={"rot": 0.0, "toll_pref": "tolls"})
+                self.assertEqual(S.load_settings(), {"rot": 135.0, "toll_pref": "no_tolls"})
+
+                # Unwritable DATA_DIR (child of a regular file): fail softly, never crash
+                blocker = Path(base) / "not_a_dir"
+                blocker.write_text("x", "utf-8")
+                bad_dir = blocker / "sub"
+                S.DATA_DIR = bad_dir
+                S.ROUTE_FILE = bad_dir / "routes.json"
+                S.OWNER_FILE = bad_dir / "aircraft_owners.json"
+                self.assertFalse(S.ensure_data_dir())
+                S.save_route_cache()   # logs softly, must not raise
+                S.save_owner_cache()   # logs softly, must not raise
+                SAT.reset_cache()
+                sat_res = SAT.get_satellites(bad_dir, now=20000.0, get=lambda _u: [{
+                    "NORAD_CAT_ID": 25544, "EPOCH": "2026-12-14T00:00:00Z",
+                    "INCLINATION": 51.6, "RA_OF_ASC_NODE": 100.0, "ECCENTRICITY": 0.0007,
+                    "ARG_OF_PERICENTER": 120.0, "MEAN_ANOMALY": 200.0, "MEAN_MOTION": 15.5,
+                }])
+                self.assertTrue(sat_res["ok"])
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/health")
+                r = c.getresponse(); body = json.loads(r.read()); c.close()
+                self.assertEqual(r.status, 200)
+                self.assertTrue(body["ok"])
+        finally:
+            (
+                S.DATA_DIR, S.ROUTE_FILE, S.OWNER_FILE, S.SETTINGS_FILE, S.WATCH_FILE,
+                S.DRIVE_CONFIG_FILE, S.DRIVE_FILE, S.fetch_area, orig_cache,
+            ) = orig
+            with S.lock:
+                S.cache.clear()
+                S.cache.update(orig_cache)
+            S._settings_cache.update(sig=None, data={"rot": 0.0, "toll_pref": "tolls"})
+            S._watch_cache.update(sig=None, data=[])
+            S._drive_config_cache.update(sig=None, data=None)
+            SAT.reset_cache()
+            srv.shutdown(); srv.server_close()
+
+    def test_external_provider_coordinate_rounding_preserves_local_precision(self):
+        orig_url, orig_http, orig_sticky = S.LOCAL_ADSB_URL, S.http_json, S.sticky
+        orig_stations, orig_nearby = S.METAR_STATIONS, S.NEARBY
+        urls = []
+
+        def fake_http(url, timeout=8):
+            urls.append(url)
+            return {"ac": []}
+
+        try:
+            S.LOCAL_ADSB_URL = ""
+            S.sticky = 0
+            S.http_json = fake_http
+            src, _ = S.fetch_area()
+            self.assertEqual(src, "adsb.lol")
+            self.assertEqual(len(urls), 1)
+            q_lat, q_lon = S.external_query_coords()
+            self.assertEqual((q_lat, q_lon), (round(S.HOME_LAT, 1), round(S.HOME_LON, 1)))
+            expected_nm = round((S.FETCH_RADIUS_MI + S.EXTERNAL_COORD_PAD_MI) * S.NM_PER_MI)
+            self.assertIn(f"/point/{q_lat:.1f}/{q_lon:.1f}/{expected_nm}", urls[0])
+            # Exact 4-decimal home coordinates must NOT be sent to public ADS-B feeds
+            self.assertNotIn(f"{S.HOME_LAT:.4f}", urls[0])
+            self.assertNotIn(f"{S.HOME_LON:.4f}", urls[0])
+
+            # METAR auto-discovery bbox is centered on the 0.1° rounded coords, never exact home coords
+            S.METAR_STATIONS = []
+            S.NEARBY = []
+            m_url = S.metar_url()
+            self.assertIn(f"bbox={q_lat - 0.55:.2f},{q_lon - 0.65:.2f},{q_lat + 0.55:.2f},{q_lon + 0.65:.2f}", m_url)
+            self.assertNotIn(f"{S.HOME_LAT:.4f}", m_url)
+
+            # Local calculations and /api/meta still use exact HOME_LAT / HOME_LON
+            meta = S.build_meta()
+            self.assertEqual(meta["home"]["lat"], S.HOME_LAT)
+            self.assertEqual(meta["home"]["lon"], S.HOME_LON)
+            ac_here = S.norm_ac({
+                "hex": "abc123", "flight": "TEST1", "lat": S.HOME_LAT, "lon": S.HOME_LON,
+                "alt_baro": 3000, "gs": 120, "track": 90,
+            })
+            self.assertEqual(ac_here["d_home"], 0.0)
+        finally:
+            S.LOCAL_ADSB_URL, S.http_json, S.sticky = orig_url, orig_http, orig_sticky
+            S.METAR_STATIONS, S.NEARBY = orig_stations, orig_nearby
+
 
 if __name__ == "__main__":
     unittest.main()

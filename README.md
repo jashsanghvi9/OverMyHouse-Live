@@ -9,6 +9,8 @@
 [![Frontend](https://img.shields.io/badge/Frontend-Zero--Build%20HTML%2FCSS%2FJS-ffb347.svg)](static/)
 [![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64%20%C2%B7%20%3C100MB%20RAM-c4a3ff.svg)](Dockerfile)
 
+**Live demo:** [https://overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com) *(NYC / JFK · read-only)*
+
 *A dark-console flight radar map, ceiling projector view, 3D backyard AR viewer, global live storm radar, ISS/Tiangong/Hubble satellite pass tracker, private-jet owner lookup, airport pickup countdown, and real-time sky observatory — all inside one hardened read-only container.*
 
 </div>
@@ -66,7 +68,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.2.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.3.0
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -121,6 +123,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `UNITS` | `imperial` | Default display units: `imperial` (`ft`, `mi`, `kt`, `°F`) or `metric` (`m`, `km`, `km/h`, `°C`). Also toggleable live in **Controls**. |
 | `RADAR_PROVIDER` | `auto` | Weather radar tiles: `auto` (US NWS NEXRAD inside US coverage, Global **RainViewer** worldwide), `rainviewer`, or `nexrad`. Also switchable live in **Controls**. |
 | `READ_ONLY` | `0` | Set to `1` to block all `POST`/`DELETE` mutations and hide edit controls (ideal for shared/public kiosks). |
+| `SSE_MAX_CLIENTS` | `16` | Maximum simultaneous `/api/events` SSE browser streams accepted by the server. |
 | `HA_PUSH`, `HA_URL`, `HA_TOKEN` | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. |
 
 </details>
@@ -184,9 +187,10 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 
 ---
 
-## 🔒 Security & Good-Citizen Etiquette
+## 🔒 Privacy, Security & Good-Citizen Etiquette
 
-- **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Enable `READ_ONLY=1` for shared or unauthenticated wall displays.
+- **Privacy:** Your home coordinates stay on your server. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km). Distance, bearing, and overhead calculations always use your exact local coordinates.
+- **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Want to host a hardened, stateless public demo like [overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com)? See **[Running a Public Demo (`docs/public-demo.md`)](docs/public-demo.md)**.
 - **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
 - **Respect community aviation feeds & ODbL attribution:** OverMyHouse queries free community-run services (`adsb.lol` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/), `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It uses a gentle 10 s shared poll across all open tabs (with 30 fps client dead-reckoning), backs off on HTTP 429, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). If you run 24/7, set `ADSB_LOL_API_KEY` (free feeder/ad-hoc key) or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
 

@@ -77,7 +77,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.2.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.3.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -225,6 +225,19 @@ limited_flag = False
 
 def log(msg):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+
+
+def ensure_data_dir(data_dir=None):
+    """Ensure DATA_DIR exists when writable; fail softly so empty/read-only /data never crashes."""
+    target = DATA_DIR if data_dir is None else Path(data_dir)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        return True
+    except OSError as e:
+        log(f"data dir {target} unavailable ({type(e).__name__}); running with in-memory caches only")
+        return False
+
+
 last_activity = time.time()
 
 
@@ -344,6 +357,22 @@ def norm_ac(raw, flow=None, route_to=None):
     }
 
 
+EXTERNAL_COORD_PAD_MI = 8.0   # compensates for up to ~4.9 mi diagonal offset from 0.1° (~10 km) rounding
+
+
+def external_query_coords(lat=None, lon=None):
+    """Round home coordinates to 0.1° (~10 km) for external ADS-B and METAR provider queries."""
+    la = HOME_LAT if lat is None else float(lat)
+    lo = HOME_LON if lon is None else float(lon)
+    return round(la, 1), round(lo, 1)
+
+
+def external_fetch_nm(radius_mi=None):
+    """Widen external ADS-B fetch radius to keep full exact-home coverage after 0.1° rounding."""
+    r_mi = FETCH_RADIUS_MI if radius_mi is None else float(radius_mi)
+    return round((r_mi + EXTERNAL_COORD_PAD_MI) * NM_PER_MI)
+
+
 def fetch_area():
     global sticky
     global limited_flag
@@ -362,12 +391,13 @@ def fetch_area():
                 log(f"feed {err} (LOCAL_ADSB_ONLY=1; not falling back to public feeds)")
                 raise RuntimeError(err)
             log(f"feed {err}; falling back to public feeds")
-    nm = round(FETCH_RADIUS_MI * NM_PER_MI)
+    q_lat, q_lon = external_query_coords()
+    nm = external_fetch_nm()
     for i in range(len(SOURCES)):
         idx = (sticky + i) % len(SOURCES)
         name, base, key, point, _ = SOURCES[idx]
         try:
-            data = http_json(point(base, f"{HOME_LAT:.4f}", f"{HOME_LON:.4f}", nm))
+            data = http_json(point(base, f"{q_lat:.1f}", f"{q_lon:.1f}", nm))
             lst = data.get(key)
             if not isinstance(lst, list):
                 raise ValueError("unexpected reply")
@@ -431,7 +461,7 @@ def load_settings():
 
 def save_settings(d):
     with settings_lock:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = SETTINGS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(d), "utf-8")
         os.replace(tmp, SETTINGS_FILE)
@@ -571,7 +601,7 @@ def load_drive_config():
 
 def save_drive_config(cfg):
     with drive_config_lock:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        DRIVE_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = DRIVE_CONFIG_FILE.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -829,7 +859,7 @@ def load_watch():
 
 def save_watch(items):
     with watch_lock:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        WATCH_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = WATCH_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(items, indent=1), "utf-8")
         os.replace(tmp, WATCH_FILE)
@@ -1064,9 +1094,9 @@ def poll_loop():
 # ---- routes (adsb.lol routeset, then adsbdb / VRS standing data), local fields, METAR ----
 def load_nearby_airports(home_lat, home_lon):
     """Load optional user-mounted DATA_DIR/nearby_airports.json, else bundled file filtered within 80 mi."""
-    custom = DATA_DIR / "nearby_airports.json"
-    src = custom if custom.is_file() else (Path(__file__).parent / "nearby_airports.json")
     try:
+        custom = DATA_DIR / "nearby_airports.json"
+        src = custom if custom.is_file() else (Path(__file__).parent / "nearby_airports.json")
         items = json.loads(src.read_text("utf-8")).get("airports") or []
         return [a for a in items if a.get("lat") is not None and a.get("lon") is not None
                 and haversine_mi(home_lat, home_lon, float(a["lat"]), float(a["lon"])) <= 80.0]
@@ -1123,7 +1153,7 @@ def save_route_cache():
             _prune_route_cache_locked()
             snap = dict(route_mem)
             route_dirty = False
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        ROUTE_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = ROUTE_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(snap), "utf-8")
         os.replace(tmp, ROUTE_FILE)
@@ -1299,7 +1329,8 @@ def route_worker():
             continue
         with lock:
             pos = { (a.get("callsign") or "").upper(): (a["lat"], a["lon"]) for a in cache["aircraft"].values() if a.get("callsign") }
-        planes = [(cs, *(pos.get(cs) or (HOME_LAT, HOME_LON))) for cs in batch]
+        fallback_pos = external_query_coords()
+        planes = [(cs, *(pos.get(cs) or fallback_pos)) for cs in batch]
         if not fetch_routeset(planes):
             for cs, lat, lon in planes:
                 if cached_route(cs) != "miss":
@@ -1367,7 +1398,7 @@ def save_owner_cache():
             _prune_owner_cache_locked()
             snap = dict(owner_mem)
             owner_dirty = False
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        OWNER_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = OWNER_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(snap), "utf-8")
         os.replace(tmp, OWNER_FILE)
@@ -1553,10 +1584,11 @@ def metar_url():
             ids.append(m)
     if ids:
         return "https://aviationweather.gov/api/data/metar?ids=" + ",".join(ids) + "&format=json"
-    # Auto-discover METAR stations within ~30 mi of HOME_LAT/HOME_LON anywhere on Earth
-    la0, la1 = max(-89.0, HOME_LAT - 0.45), min(89.0, HOME_LAT + 0.45)
-    lo0, lo1 = max(-179.9, HOME_LON - 0.55), min(179.9, HOME_LON + 0.55)
-    return f"https://aviationweather.gov/api/data/metar?bbox={la0:.3f},{lo0:.3f},{la1:.3f},{lo1:.3f}&format=json"
+    # Auto-discover METAR stations around general area (~10 km rounded) anywhere on Earth
+    q_lat, q_lon = external_query_coords()
+    la0, la1 = max(-89.0, q_lat - 0.55), min(89.0, q_lat + 0.55)
+    lo0, lo1 = max(-179.9, q_lon - 0.65), min(179.9, q_lon + 0.65)
+    return f"https://aviationweather.gov/api/data/metar?bbox={la0:.2f},{lo0:.2f},{la1:.2f},{lo1:.2f}&format=json"
 
 
 def refresh_wx():
@@ -1909,7 +1941,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         global last_activity
         path, _, query = self.path.partition("?")
-        if path == "/healthz":
+        if path in ("/healthz", "/health"):
             with lock:
                 ac_n = len(cache["aircraft"])
                 ovr_n = len(overhead_log)
@@ -1999,7 +2031,10 @@ class H(BaseHTTPRequestHandler):
                 return self.js(400, {"error": msg})
             except Exception:
                 return self.js(400, {"error": "bad request"})
-            save_drive_config(cfg)
+            try:
+                save_drive_config(cfg)
+            except OSError:
+                return self.js(503, {"error": "data directory is not writable"})
             return self.js(200, drive_config_public(cfg))
         if self.path.split("?", 1)[0] == "/api/settings":
             try:
@@ -2018,7 +2053,10 @@ class H(BaseHTTPRequestHandler):
                 return self.js(403, {"error": "forbidden"})
             except Exception:
                 return self.js(400, {"error": "bad request"})
-            save_settings(cur)
+            try:
+                save_settings(cur)
+            except OSError:
+                return self.js(503, {"error": "data directory is not writable"})
             return self.js(200, load_settings())
         if self.path.split("?", 1)[0] != "/api/watch":
             return self.js(404, {"error": "not found"})
@@ -2038,7 +2076,10 @@ class H(BaseHTTPRequestHandler):
                 return self.js(400, {"error": "Watch list is full (20)."})
             items = [i for i in items if i["query"] != q]
             items.append({"id": uuid.uuid4().hex[:8], "query": q, "label": label, "added": int(time.time())})
-            save_watch(items)
+            try:
+                save_watch(items)
+            except OSError:
+                return self.js(503, {"error": "data directory is not writable"})
         global force_refresh, last_activity
         last_activity = time.time()
         with lock:
@@ -2062,13 +2103,16 @@ class H(BaseHTTPRequestHandler):
             pass
         with watch_lock:
             items = [i for i in load_watch() if i["id"] != m.group(1)]
-            save_watch(items)
+            try:
+                save_watch(items)
+            except OSError:
+                return self.js(503, {"error": "data directory is not writable"})
         notify_state()
         self.js(200, items)
 
 
 if __name__ == "__main__":
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_data_dir()
     load_route_cache()
     load_owner_cache()
     threading.Thread(target=poll_loop, daemon=True).start()

@@ -1,25 +1,29 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.2.0</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.3.0</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
   <Support>https://github.com/jashsanghvi9/OverMyHouse-Live/issues</Support>
   <Project>https://github.com/jashsanghvi9/OverMyHouse-Live</Project>
-  <Overview>OverMyHouse (OverMyHouse-Live) — A lightweight, zero-hardware live flight radar map, ceiling projector view, 3D backyard viewer, Global RainViewer &amp; US NEXRAD weather radar, live ISS / Tiangong / Hubble satellite pass tracker, and real-time sky observatory. Tracks watched flights with airport pickup "Leave by" countdowns, private jet owner lookups, Metric &amp; Imperial units, and real-time planets, constellations, and meteor showers — all in a hardened ~50 MB read-only container.</Overview>
+  <Overview>Live demo: https://overmyhouse.jashsanghvi.com
+
+OverMyHouse (OverMyHouse-Live) — A lightweight, zero-hardware live flight radar map, ceiling projector view, 3D backyard viewer, Global RainViewer &amp; US NEXRAD weather radar, live ISS / Tiangong / Hubble satellite pass tracker, and real-time sky observatory. Tracks watched flights with airport pickup "Leave by" countdowns, private jet owner lookups, Metric &amp; Imperial units, and real-time planets, constellations, and meteor showers — all in a hardened ~50 MB read-only container.
+
+Your home coordinates stay on your server. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km).</Overview>
   <Category>Tools:Utilities HomeAutomation: Status:Stable</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/overmyhouse-live.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/icon.png</Icon>
   <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m</ExtraParams>
-  <Date>2026-12-13</Date>
+  <Date>2026-12-14</Date>
   <Requires>Set HOME_LAT and HOME_LON to your home coordinates. Optional: set HOME_AIRPORT_* for approach tracking and airport pickup ETAs. Intended for LAN, Tailscale, or behind an authenticated reverse proxy.</Requires>
   <Config Name="WebUI Port" Target="8080" Default="8795" Mode="tcp" Description="Port for the OverMyHouse web UI." Type="Port" Display="always" Required="true" Mask="false">8795</Config>
   <Config Name="Appdata Directory" Target="/data" Default="/mnt/user/appdata/overmyhouse-live" Mode="rw" Description="Stores watched flights, route/owner/satellite caches, and optional drive time config (chown 1000:1000)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/overmyhouse-live</Config>
-  <Config Name="Home Latitude" Target="HOME_LAT" Default="" Mode="" Description="Your home latitude in decimal degrees (e.g. 40.7128)." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="Home Longitude" Target="HOME_LON" Default="" Mode="" Description="Your home longitude in decimal degrees (e.g. -74.0060)." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Home Latitude" Target="HOME_LAT" Default="" Mode="" Description="Your home latitude in decimal degrees (e.g. 40.7128). Stays on your server; rounded to ~10 km when querying public feeds." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Home Longitude" Target="HOME_LON" Default="" Mode="" Description="Your home longitude in decimal degrees (e.g. -74.0060). Stays on your server; rounded to ~10 km when querying public feeds." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="Home Elevation (m)" Target="HOME_ELEV_M" Default="200" Mode="" Description="Ground elevation at your home in meters (improves Ceiling View and 3D Yard horizon angles)." Type="Variable" Display="always" Required="false" Mask="false">200</Config>
   <Config Name="Display Units" Target="UNITS" Default="imperial" Mode="" Description="Default display units: 'imperial' (ft, mi, kt) or 'metric' (m, km, km/h). Users can also toggle live in Controls." Type="Variable" Display="always" Required="false" Mask="false">imperial</Config>
   <Config Name="Home Airport Code (Optional)" Target="HOME_AIRPORT_CODE" Default="" Mode="" Description="Optional IATA or ICAO code of your city's main airport for approach tracking &amp; pickup ETAs (e.g. JFK, LHR, ORD, HND, SYD, BOM). Auto-fills coordinates, name, and runway heading for 1,150+ global airports. Leave blank for pure overhead home/sky mode." Type="Variable" Display="always" Required="false" Mask="false"/>
