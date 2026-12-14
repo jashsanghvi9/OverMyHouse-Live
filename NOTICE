@@ -26,7 +26,7 @@ data on behalf of your home instance. Please respect their usage guidelines and
 run this dashboard for personal/home use rather than high-traffic public sites:
 
 - Map tiles: OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright
-- ADS-B aircraft positions: adsb.lol, adsb.fi, airplanes.live (or your own local SDR feed)
+- ADS-B aircraft positions: adsb.lol (Open Database License — ODbL 1.0, https://opendatacommons.org/licenses/odbl/), adsb.fi, airplanes.live (or your own local RTL-SDR receiver)
 - Flight routes & aircraft registrations: adsb.lol routeset, adsbdb.com, VRS standing data, hexdb.io
 - Airport & runway reference data: OurAirports (Public Domain) — https://ourairports.com
 - Aviation weather (METAR): NOAA / FAA Aviation Weather Center — https://aviationweather.gov

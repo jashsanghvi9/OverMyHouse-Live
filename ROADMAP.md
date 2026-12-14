@@ -23,7 +23,7 @@ This roadmap tracks upcoming security, usability, and observatory features for O
 ---
 
 ## 🌍 Phase 2 — Global Usability & Ceiling Projector Polish *(Next)*
-- [ ] **One-var world airport setup:** Bundle top ~250 global airports so users only set `HOME_AIRPORT_CODE=JFK` / `LHR` / `ORD` / `HND` (auto-filling lat/lon, name, and primary runway heading).
+- [x] **One-var world airport setup:** Bundled 1,150+ global airports from OurAirports (`world_airports.json`) so users only set `HOME_AIRPORT_CODE=JFK` / `LHR` / `ORD` / `HND` / `BOM` / `SYD` (auto-filling lat/lon, friendly name, and primary runway heading while keeping `HOME_LAT`/`HOME_LON` as home center).
 - [x] **Global rain radar (RainViewer):** Worldwide live precipitation overlay outside US NEXRAD coverage (`RADAR_PROVIDER=auto|rainviewer|nexrad` + live switcher in Controls).
 - [ ] **Severe weather alerts:** Subtle severe weather watch/warning badges from NWS / regional feeds.
 - [x] **Metric / Imperial units toggle (`UNITS=imperial|metric`):** `km`, `m`, `km/h`, and `°C` alongside `mi`, `ft`, `kt`, and `°F` (configurable via env, URL `?units=`, or live toggle in Controls).
@@ -32,7 +32,7 @@ This roadmap tracks upcoming security, usability, and observatory features for O
 ---
 
 ## 📣 Phase 3 — Community & Distribution
-- [ ] Submit `templates/overmyhouse-live.xml` + `ca_profile.xml` to **Unraid Community Applications (CA)** via `ca.unraid.net`.
+- [x] Submit `templates/overmyhouse-live.xml` + `ca_profile.xml` to **Unraid Community Applications (CA)** via `ca.unraid.net`.
 - [ ] Short animated demo GIF + launch showcase for `r/selfhosted`, `r/homelab`, and `r/unRAID`.
 
 ---
@@ -40,4 +40,4 @@ This roadmap tracks upcoming security, usability, and observatory features for O
 ## 🚀 Phase 4 — Next Flagship Features *(Backlog)*
 - [x] **🛰️ Live ISS & Bright Satellite Passes:** Fetch CelesTrak GP orbital elements twice daily (12 h disk cache), propagate ISS, Tiangong, and Hubble live across Ceiling View, 3D Yard & Map with orbital arcs, and announce sunlit visible flyovers in **Sky Tonight**.
 - [ ] **🔔 Smart Notifications (ntfy / Discord / Webhook):** Optional alerts for pickup "Leave now" triggers, `7700` emergency squawks, or rare military/private jets passing directly overhead.
-- [ ] **📡 Local RTL-SDR Guide:** Step-by-step recipe pairing `LOCAL_ADSB_URL` with `ultrafeeder` / `readsb` for fully offline local reception.
+- [x] **📡 Local RTL-SDR Guide & Home-Receiver Mode:** `LOCAL_ADSB_URL`, `LOCAL_ADSB_ONLY=1`, automatic 2s local polling, and `ultrafeeder`/`readsb`/`tar1090`/`piaware` setup guide in `README.md`.

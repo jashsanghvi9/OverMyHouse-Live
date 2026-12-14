@@ -894,6 +894,91 @@ class PortabilityConfigTests(unittest.TestCase):
         finally:
             S.radar_cache.update(orig_cache)
 
+    def test_adsb_good_citizen_polling_key_scoping_and_local_only(self):
+        # Gentle 10s default for public feeds; fast 2s for local home receiver
+        self.assertEqual(S.default_poll_sec({}, ""), 10.0)
+        self.assertEqual(S.default_poll_sec({}, "http://ultrafeeder/data/aircraft.json"), 2.0)
+        self.assertEqual(S.default_poll_sec({"POLL_SEC": "15"}, ""), 15.0)
+        self.assertEqual(S.default_poll_sec({"POLL_SEC": "0.2"}, ""), 1.0)
+
+        # x-api-key header sent ONLY to api.adsb.lol, never to other hosts
+        orig_key = S.ADSB_LOL_API_KEY
+        try:
+            S.ADSB_LOL_API_KEY = "secret-feeder-key"
+            h_lol = S.adsb_headers("https://api.adsb.lol/v2/point/40/-74/50")
+            h_rte = S.adsb_headers("https://api.adsb.lol/api/0/routeset", {"Content-Type": "application/json"})
+            h_fi = S.adsb_headers("https://opendata.adsb.fi/api/v2/lat/40/lon/-74/dist/50")
+            h_loc = S.adsb_headers("http://ultrafeeder:80/data/aircraft.json")
+            self.assertEqual(h_lol.get("x-api-key"), "secret-feeder-key")
+            self.assertEqual(h_rte.get("x-api-key"), "secret-feeder-key")
+            self.assertNotIn("x-api-key", h_fi)
+            self.assertNotIn("x-api-key", h_loc)
+        finally:
+            S.ADSB_LOL_API_KEY = orig_key
+
+        # LOCAL_ADSB_ONLY=1 prevents fallback to public feeds when local receiver fails
+        orig_url, orig_only, orig_http = S.LOCAL_ADSB_URL, S.LOCAL_ADSB_ONLY, S.http_json
+        called = []
+        def fake_http(url, timeout=8):
+            called.append(url)
+            raise OSError("receiver offline")
+        try:
+            S.LOCAL_ADSB_URL = "http://127.0.0.1:1/data/aircraft.json"
+            S.LOCAL_ADSB_ONLY = True
+            S.http_json = fake_http
+            with self.assertRaises(RuntimeError):
+                S.fetch_area()
+            self.assertEqual(called, ["http://127.0.0.1:1/data/aircraft.json"])
+        finally:
+            S.LOCAL_ADSB_URL, S.LOCAL_ADSB_ONLY, S.http_json = orig_url, orig_only, orig_http
+
+    def test_world_airport_one_var_lookup_and_overrides(self):
+        by_iata, icao_to_iata = S.load_world_airports()
+        self.assertGreaterEqual(len(by_iata), 1000)
+        for code, rec in by_iata.items():
+            self.assertEqual(len(code), 3)
+            self.assertTrue(-90.0 <= rec["lat"] <= 90.0)
+            self.assertTrue(-180.0 <= rec["lon"] <= 180.0)
+            self.assertTrue(bool(rec["name"]))
+            if rec["runway_hdg"] is not None:
+                self.assertTrue(0.0 <= rec["runway_hdg"] < 360.0)
+
+        # Single-var IATA lookup (London Heathrow)
+        hub_lhr, apts_lhr = S.build_hub_config({"HOME_AIRPORT_CODE": "LHR"}, 51.5072, -0.1276)
+        self.assertIsNotNone(hub_lhr)
+        self.assertEqual(hub_lhr["code"], "LHR")
+        self.assertAlmostEqual(hub_lhr["lat"], 51.4707, places=2)
+        self.assertIn("Heathrow", hub_lhr["name"])
+        self.assertIsNotNone(hub_lhr["runway_hdg"])
+        self.assertIn("LHR", apts_lhr)
+
+        # Single-var ICAO lookup resolves cleanly to canonical IATA code (EGLL -> LHR, RJTT -> HND)
+        hub_icao, _ = S.build_hub_config({"HOME_AIRPORT_CODE": "EGLL"}, 51.5072, -0.1276)
+        self.assertEqual(hub_icao["code"], "LHR")
+        hub_hnd, _ = S.build_hub_config({"HOME_AIRPORT_CODE": "RJTT"}, 35.6762, 139.6503)
+        self.assertEqual(hub_hnd["code"], "HND")
+
+        # Manual overrides still win over bundled preset
+        hub_ovr, _ = S.build_hub_config(
+            {"HOME_AIRPORT_CODE": "JFK", "HOME_AIRPORT_NAME": "My JFK", "HOME_AIRPORT_RUNWAY_HDG": "224"},
+            40.7128, -74.0060,
+        )
+        self.assertEqual(hub_ovr["name"], "My JFK")
+        self.assertEqual(hub_ovr["runway_hdg"], 224.0)
+
+        # DFW / KDFW still activates full 5-runway DFW preset
+        hub_dfw, apts_dfw = S.build_hub_config({"HOME_AIRPORT_CODE": "KDFW"}, 33.0, -96.8)
+        self.assertEqual(hub_dfw["code"], "DFW")
+        self.assertIn("DAL", apts_dfw)
+
+        # Unlisted small airport without lat/lon stays off; with lat/lon works
+        self.assertEqual(S.build_hub_config({"HOME_AIRPORT_CODE": "ZZZ"}, 40.0, -74.0), (None, {}))
+        hub_custom, _ = S.build_hub_config(
+            {"HOME_AIRPORT_CODE": "ZZZ", "HOME_AIRPORT_LAT": "40.5", "HOME_AIRPORT_LON": "-74.5"},
+            40.0, -74.0,
+        )
+        self.assertEqual(hub_custom["code"], "ZZZ")
+
 
 if __name__ == "__main__":
     unittest.main()

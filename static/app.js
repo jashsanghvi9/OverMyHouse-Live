@@ -57,7 +57,7 @@ const map = L.map('map', {
 });
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 14, referrerPolicy: 'origin', className: 'dark-tiles',
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> · adsb.lol / adsbdb · aviationweather.gov',
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OSM</a> · <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (<a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noopener">ODbL</a>) · adsbdb · aviationweather.gov',
 }).addTo(map);
 
 let home = null, ringLayer = null, fullPathLayer = null, dfwFlowLayer = null, dfwFlowSig = '', satLayer = null, satCatalog = [], metaCache = null, built = false;
@@ -452,7 +452,8 @@ function render(d) {
   const sumEl = $('summary');
   if (sumEl._html !== sumHtml) { sumEl.innerHTML = sumHtml; sumEl._html = sumHtml; }
   const f = $('feed');
-  f.textContent = d.feed_ok ? `Live · ${d.source}` : `Feed problem, showing last data (${d.feed_error || 'unknown'})`;
+  const srcLbl = d.source === 'adsb.lol' ? 'adsb.lol (ODbL)' : (d.source === 'local-adsb' ? 'Local ADS-B' : d.source);
+  f.textContent = d.feed_ok ? `Live · ${srcLbl}` : `Feed problem, showing last data (${d.feed_error || 'unknown'})`;
   f.classList.toggle('bad', !d.feed_ok);
   renderCards(d.watched, d.drive, acByHex);
   renderFilterBar(d.aircraft);

@@ -1,5 +1,5 @@
 """Overhead flights: tiny stdlib server. Caches free ADS-B feeds, serves the page, keeps the watch list."""
-import json, math, os, re, signal, threading, time, uuid, urllib.request, urllib.error
+import json, math, os, re, signal, threading, time, uuid, urllib.parse, urllib.request, urllib.error
 import dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib
 from collections import deque
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -20,8 +20,21 @@ HOME_LON = _require_coord("HOME_LON")
 HOME_ELEV_M = float(os.environ.get("HOME_ELEV_M", "200"))
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
-POLL_BASE_SEC = float(os.environ.get("POLL_SEC", "4"))
-POLL_MAX_SEC = float(os.environ.get("POLL_MAX_SEC", "10"))
+LOCAL_ADSB_URL = os.environ.get("LOCAL_ADSB_URL", "").strip()
+LOCAL_ADSB_ONLY = os.environ.get("LOCAL_ADSB_ONLY", "0").strip().lower() in ("1", "true", "yes")
+ADSB_LOL_API_KEY = os.environ.get("ADSB_LOL_API_KEY", "").strip()
+
+
+def default_poll_sec(env, local_adsb_url=""):
+    """Pick a gentle 10s default for shared public feeds, or fast 2s for a local receiver."""
+    raw = (env.get("POLL_SEC") or "").strip()
+    if raw:
+        return max(1.0, float(raw))
+    return 2.0 if (local_adsb_url or "").strip() else 10.0
+
+
+POLL_BASE_SEC = default_poll_sec(os.environ, LOCAL_ADSB_URL)
+POLL_MAX_SEC = max(POLL_BASE_SEC, float(os.environ.get("POLL_MAX_SEC", "30")))
 FETCH_RADIUS_MI = float(os.environ.get("FETCH_RADIUS_MI", "70"))
 DEFAULT_RADIUS_MI = float(os.environ.get("DEFAULT_RADIUS_MI", "25"))
 OVERHEAD_RADIUS_MI = float(os.environ.get("OVERHEAD_RADIUS_MI", "3.5"))
@@ -62,34 +75,84 @@ radar_cache = {"t": 0.0, "data": None, "error": None}
 HA_PUSH = os.environ.get("HA_PUSH", "0") == "1"
 HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
-LOCAL_ADSB_URL = os.environ.get("LOCAL_ADSB_URL", "").strip()
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.1.1 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.2.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
 
+_world_airports_cache = None
+
+
+def load_world_airports():
+    """Load bundled public-domain world_airports.json (IATA & ICAO lookup)."""
+    global _world_airports_cache
+    if _world_airports_cache is not None:
+        return _world_airports_cache
+    by_iata, icao_to_iata = {}, {}
+    p = Path(__file__).parent / "world_airports.json"
+    if p.is_file():
+        try:
+            raw = json.loads(p.read_text("utf-8")).get("airports") or {}
+            for iata, rec in raw.items():
+                if not isinstance(rec, list) or len(rec) < 4:
+                    continue
+                code = str(iata).strip().upper()
+                icao = str(rec[4]).strip().upper() if len(rec) >= 5 and rec[4] else ""
+                by_iata[code] = {
+                    "code": code,
+                    "lat": float(rec[0]),
+                    "lon": float(rec[1]),
+                    "name": str(rec[2])[:60],
+                    "runway_hdg": float(rec[3]) % 360.0 if rec[3] is not None else None,
+                    "icao": icao,
+                }
+                if icao:
+                    icao_to_iata[icao] = code
+        except Exception:
+            pass
+    _world_airports_cache = (by_iata, icao_to_iata)
+    return _world_airports_cache
+
+
+def lookup_world_airport(code):
+    """Find a bundled major airport by 3-letter IATA (e.g. LHR) or 4-letter ICAO (e.g. EGLL)."""
+    key = (code or "").strip().upper()
+    if not key:
+        return None
+    by_iata, icao_to_iata = load_world_airports()
+    if key in by_iata:
+        return dict(by_iata[key])
+    iata = icao_to_iata.get(key)
+    return dict(by_iata[iata]) if iata and iata in by_iata else None
+
+
 def build_hub_config(env, home_lat, home_lon):
-    """Build primary home-airport config from env vars, preserving DFW auto-preset within 60 mi of DFW."""
+    """Build primary home-airport config from env vars (with 1-var lookup across 1,150+ world airports)."""
     raw_code = (env.get("HOME_AIRPORT_CODE") or "").strip().upper()
     if raw_code in ("NONE", "OFF", "0", "FALSE"):
         return None, {}
     if raw_code:
-        if raw_code == "DFW" and not env.get("HOME_AIRPORT_LAT") and not env.get("HOME_AIRPORT_LON"):
+        if raw_code in ("DFW", "KDFW") and not env.get("HOME_AIRPORT_LAT") and not env.get("HOME_AIRPORT_LON"):
             return dict(dfw_flow.DFW_HUB), {
                 "DFW": (DFW_LAT, DFW_LON, "Dallas/Fort Worth"),
                 "DAL": (32.8471, -96.8518, "Dallas Love"),
             }
+        preset = lookup_world_airport(raw_code)
         lat_s = (env.get("HOME_AIRPORT_LAT") or "").strip()
         lon_s = (env.get("HOME_AIRPORT_LON") or "").strip()
-        if not lat_s or not lon_s:
+        if lat_s and lon_s:
+            lat, lon = float(lat_s), float(lon_s)
+        elif preset is not None:
+            lat, lon = preset["lat"], preset["lon"]
+        else:
             return None, {}
-        lat, lon = float(lat_s), float(lon_s)
-        name = (env.get("HOME_AIRPORT_NAME") or raw_code).strip()[:60]
+        code = (preset["code"] if preset else raw_code)[:5]
+        name = (env.get("HOME_AIRPORT_NAME") or (preset["name"] if preset else code)).strip()[:60]
         hdg_s = (env.get("HOME_AIRPORT_RUNWAY_HDG") or "").strip()
-        rwy_hdg = float(hdg_s) % 360.0 if hdg_s else None
-        hub = {"code": raw_code[:5], "lat": lat, "lon": lon, "name": name, "runway_hdg": rwy_hdg}
+        rwy_hdg = float(hdg_s) % 360.0 if hdg_s else (preset["runway_hdg"] if preset else None)
+        hub = {"code": code, "lat": lat, "lon": lon, "name": name, "runway_hdg": rwy_hdg}
         return hub, {hub["code"]: (lat, lon, name)}
     # No HOME_AIRPORT_CODE set: auto-enable DFW preset only when HOME_LAT/LON is in the DFW Metroplex
     if dfw_flow._haversine_mi(home_lat, home_lon, DFW_LAT, DFW_LON) <= 60.0:
@@ -190,9 +253,19 @@ def notify_state():
         state_cond.notify_all()
 
 
+def adsb_headers(url, extra=None):
+    """Build outbound HTTP headers, attaching x-api-key ONLY for api.adsb.lol."""
+    hdrs = {"User-Agent": UA, "Accept": "application/json"}
+    if extra:
+        hdrs.update(extra)
+    if ADSB_LOL_API_KEY and urllib.parse.urlsplit(url).hostname == "api.adsb.lol":
+        hdrs["x-api-key"] = ADSB_LOL_API_KEY
+    return hdrs
+
+
 def http_json(url, timeout=8):
     _, data = http_pool.POOL.request_json(
-        url, headers={"User-Agent": UA, "Accept": "application/json"}, timeout=timeout
+        url, headers=adsb_headers(url), timeout=timeout
     )
     return data if data is not None else {}
 
@@ -285,6 +358,9 @@ def fetch_area():
                 return "local-adsb", lst
         except Exception as e:
             err = f"local-adsb: {type(e).__name__}"
+            if LOCAL_ADSB_ONLY:
+                log(f"feed {err} (LOCAL_ADSB_ONLY=1; not falling back to public feeds)")
+                raise RuntimeError(err)
             log(f"feed {err}; falling back to public feeds")
     nm = round(FETCH_RADIUS_MI * NM_PER_MI)
     for i in range(len(SOURCES)):
@@ -1154,7 +1230,7 @@ def fetch_routeset(planes):
         code, items = http_pool.POOL.request_json(
             "https://api.adsb.lol/api/0/routeset", method="POST",
             body=json.dumps(body).encode(),
-            headers={"User-Agent": UA, "Accept": "application/json", "Content-Type": "application/json"},
+            headers=adsb_headers("https://api.adsb.lol/api/0/routeset", {"Content-Type": "application/json"}),
             timeout=12, max_bytes=2_000_000,
         )
         if not items:
@@ -1849,7 +1925,8 @@ class H(BaseHTTPRequestHandler):
                 "sse_clients": sse_clients, "dfw_flow": dfw_flow_state["flow"] if dfw_flow_state else None,
                 "hub": HUB["code"] if HUB else None, "read_only": READ_ONLY, "units": UNITS,
                 "radar_default": RADAR_DEFAULT,
-                "local_adsb": bool(LOCAL_ADSB_URL),
+                "local_adsb": bool(LOCAL_ADSB_URL), "local_adsb_only": LOCAL_ADSB_ONLY,
+                "adsb_lol_key_set": bool(ADSB_LOL_API_KEY),
                 "poll_s": poll_now, "drive_source": drive["source"], "drive": drive_status(),
                 "uptime_s": round(time.time() - START_TIME),
             })

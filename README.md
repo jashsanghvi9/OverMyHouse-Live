@@ -9,7 +9,7 @@
 [![Frontend](https://img.shields.io/badge/Frontend-Zero--Build%20HTML%2FCSS%2FJS-ffb347.svg)](static/)
 [![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64%20%C2%B7%20%3C100MB%20RAM-c4a3ff.svg)](Dockerfile)
 
-*A dark-console radar map, ceiling projector view, 3D backyard AR viewer, live storm radar, private-jet owner lookup, airport pickup countdown, and real-time planetarium — all inside one hardened read-only container.*
+*A dark-console flight radar map, ceiling projector view, 3D backyard AR viewer, global live storm radar, ISS/Tiangong/Hubble satellite pass tracker, private-jet owner lookup, airport pickup countdown, and real-time sky observatory — all inside one hardened read-only container.*
 
 </div>
 
@@ -18,17 +18,17 @@
 ## 📸 Views at a Glance
 
 ### 1. Ceiling View & Live Sky Observatory (`1`)
-*True WGS84 zenith projection (house = center, horizon = rim) combining live aircraft trails with real-time constellations, bright planets, Moon phase, active meteor shower radiants, and a news-style **Sky Tonight** briefing.*
+*True WGS84 zenith projection (house = center, horizon = rim) combining live aircraft trails with real-time constellations, bright planets, Moon phase, active meteor shower radiants, **live ISS / Tiangong / Hubble orbital arcs**, and a clickable **Sky Tonight** briefing.*
 
 ![OverMyHouse Sky Observatory View](docs/screenshots/sky-observatory.png)
 
-### 2. Radar Map, Live Weather & Airport Pickup Cards (`3`)
-*Dark-tuned OpenStreetMap radar with live NWS NEXRAD storm cells (`W`), altitude-colored trails, traffic filter pills (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`), private jet & military badges (`PVT` / `MIL`) with registered owners, and live "Leave by" pickup countdowns.*
+### 2. Radar Map, Global Weather & Airport Pickup Cards (`3`)
+*Dark-tuned OpenStreetMap radar with live **Global RainViewer** & **US NWS NEXRAD** storm cells (`W`), altitude-colored trails, traffic filter pills (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`), Metric/Imperial unit toggle, private jet & military badges (`PVT` / `MIL`) with registered owners, and live "Leave by" pickup countdowns.*
 
 ![OverMyHouse Map and Weather Radar View](docs/screenshots/map.png)
 
 ### 3. 3D Backyard View & Phone Compass / AR (`2`)
-*Stand in the yard and look around in true perspective — aviation HUD heading tape, elevation arcs, click-to-aim at any watched flight, planet, or meteor shower radiant, plus mobile Compass / AR mode (`DeviceOrientationEvent`).*
+*Stand in the yard and look around in true perspective — aviation HUD heading tape, elevation arcs, click-to-aim at any watched flight, planet, meteor shower radiant, or **ISS / Tiangong / Hubble** pass, plus mobile Compass / AR mode (`DeviceOrientationEvent`).*
 
 ![OverMyHouse 3D Backyard View](docs/screenshots/3d-yard.png)
 
@@ -38,10 +38,11 @@
 
 Most self-hosted flight trackers require an RTL-SDR USB dongle and antenna just to start, and focus strictly on 2D ATC tables. **OverMyHouse (`OverMyHouse-Live`)** is built for your living room, wall/ceiling projector, or backyard phone:
 
-- **Zero hardware needed** — drop in your `HOME_LAT` & `HOME_LON` and go (uses free public ADS-B feeds, with optional `LOCAL_ADSB_URL` if you *do* run an RTL-SDR / `readsb` / `ultrafeeder`).
-- **Planes + Storms + Cosmos in one place** — track what just flew over your roof, see incoming rain cells, look up who owns that private jet, and spot tonight's visible planets, constellations, and meteor showers.
+- **Zero hardware needed** — drop in your `HOME_LAT` & `HOME_LON` (plus any 3-letter airport code like `JFK`, `LHR`, `HND`, `BOM`, or `SYD` from 1,150+ built-in world airports) and go. Uses free public ADS-B feeds, or points directly at your own home RTL-SDR receiver (`LOCAL_ADSB_URL`).
+- **Planes + Storms + Satellites + Cosmos in one place** — track what just flew over your roof, see incoming global rain cells, look up who owns that private jet, catch tonight's visible **ISS / Tiangong / Hubble** passes, and spot bright planets, constellations, and meteor showers.
 - **Airport pickup co-pilot** — watch a friend's flight (`EK201`, `AA1234`, tail number, or ICAO hex) and get a live **"Leave by HH:MM"** countdown combining flight ETA, real-time traffic drive time, and domestic/international baggage buffer.
-- **Tiny & hardened** — zero third-party Python dependencies, zero JS build step, self-hosted fonts, ~30 MB RAM, non-root `uid 1000`, `read_only: true`, `cap_drop: [ALL]`, strict CSP, and automatic idle pausing when no browser is open.
+- **Global & metric-friendly** — works anywhere on Earth with one-setting airport lookup, auto-switching Global RainViewer / US NEXRAD weather radar, live **Imperial / Metric** unit switching, and automatic local timezone formatting.
+- **Tiny & hardened** — zero third-party Python dependencies, zero JS build step, self-hosted fonts, ~30 MB RAM, non-root `uid 1000`, `read_only: true`, `cap_drop: [ALL]`, strict CSP, Sigstore build provenance & SBOM attestations, and automatic idle pausing when no browser is open.
 
 ---
 
@@ -62,19 +63,19 @@ Open **`http://localhost:8795`**.
 docker run -d --name overmyhouse --restart unless-stopped \
   -p 8795:8080 \
   -e HOME_LAT=40.7128 -e HOME_LON=-74.0060 \
-  -e HOME_AIRPORT_CODE=JFK -e HOME_AIRPORT_LAT=40.6413 -e HOME_AIRPORT_LON=-73.7781 \
+  -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.1.1
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.2.0
 ```
 
-### Option C: Unraid
-An Unraid Community Applications template is included at [`templates/overmyhouse-live.xml`](templates/overmyhouse-live.xml) (with [`ca_profile.xml`](ca_profile.xml) at the repo root). Map `/mnt/user/appdata/overmyhouse-live` → `/data` (owned by `1000:1000`), set `HOME_LAT` & `HOME_LON`, and start the container.
+### Option C: Unraid (Community Applications)
+Install **OverMyHouse** directly from **Unraid Community Applications** (template at [`templates/overmyhouse-live.xml`](templates/overmyhouse-live.xml) and [`ca_profile.xml`](ca_profile.xml)). Set `HOME_LAT`, `HOME_LON`, and optional `HOME_AIRPORT_CODE` (e.g. `JFK`, `LHR`, `SYD`), map `/mnt/user/appdata/overmyhouse-live` → `/data` (owned by `1000:1000`), and start the container.
 
 ### Option D: Local Python (No Docker Needed)
 Requires Python 3.10+ (stdlib only — zero `pip install`):
 ```sh
-HOME_LAT=40.7128 HOME_LON=-74.0060 HOME_AIRPORT_CODE=JFK HOME_AIRPORT_LAT=40.6413 HOME_AIRPORT_LON=-73.7781 \
+HOME_LAT=40.7128 HOME_LON=-74.0060 HOME_AIRPORT_CODE=JFK \
   DATA_DIR=./data PORT=8080 python3 server.py
 ```
 
@@ -85,13 +86,9 @@ HOME_LAT=40.7128 HOME_LON=-74.0060 HOME_AIRPORT_CODE=JFK HOME_AIRPORT_LAT=40.641
 | Category | What's Built In |
 | :--- | :--- |
 | **3 Live Views** | **Map** (dark OSM + range rings + full selected flight path + runway flow), **Ceiling View** (projector-ready zenith view with room rotation), **3D Yard** (true perspective HUD + phone Compass/AR) |
-<<<<<<< HEAD
-| **Live Weather** | Toggleable **NWS NEXRAD** storm/rain radar overlay (`W`, 5-min auto-refresh) + automatic nearby **METAR** weather badges & wind-based runway flow |
+| **Live Weather** | Toggleable **Global RainViewer** & **US NWS NEXRAD** storm/rain radar overlay (`W`, 5-min auto-refresh, live provider switch) + automatic nearby **METAR** weather badges & wind-based runway flow |
 | **Sky Observatory** | Pure-JS real-time **Sun**, **Moon** (+ phase illumination), **5 bright planets** (Mercury–Saturn), **10 constellations** & spectral stars, **10 annual meteor showers**, **live ISS / Tiangong / Hubble passes** with orbital sky arcs & Earth-shadow visibility, dynamic twilight tinting, and clickable **Sky Tonight** briefing (`S`) |
-=======
-| **Live Weather** | Toggleable **Global RainViewer** & **US NWS NEXRAD** storm/rain radar overlay (`W`, 5-min auto-refresh) + automatic nearby **METAR** weather badges & wind-based runway flow |
-| **Sky Observatory** | Pure-JS real-time **Sun**, **Moon** (+ phase illumination), **5 bright planets** (Mercury–Saturn), **10 constellations** & spectral stars, **10 annual meteor showers**, dynamic twilight tinting, and clickable **Sky Tonight** briefing (`S`) |
->>>>>>> 39ab7ea (feat: add Global RainViewer weather radar with auto US NEXRAD detection)
+| **Global Setup & Units** | Built-in **1,150+ world airport catalog** (just set `HOME_AIRPORT_CODE=LHR` or leave blank for pure overhead sky mode) + live **Imperial / Metric** toggle (`ft/mi/kt/°F` ↔ `m/km/km/h/°C`) |
 | **Traffic Filters** | Live filter chips (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`) synced across all 3 views; watched, selected, and emergency (`7700`/`7600`/`7500`) aircraft always stay visible |
 | **Owner & Route Intel** | Automatic background registered-owner lookup for private jets (`PVT`), helicopters, GA, military (`MIL`), and overhead passes (30-day cache + trustee detection), plus origin→destination routes & plain-English airline/aircraft names |
 | **Pickup & History** | Server-synced **Watched Flights** with live **"Leave by"** countdowns (TomTom, Home Assistant, or free OSRM drive times) + rolling 30-min **Recently Overhead (`O`)** pass log |
@@ -110,15 +107,17 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | :--- | :--- | :--- |
 | `HOME_LAT`, `HOME_LON` | *(required)* | Your home latitude and longitude (decimal degrees). |
 | `HOME_ELEV_M` | `200` | Home ground elevation in meters (improves Ceiling View & 3D Yard horizon angles). |
-| `HOME_AIRPORT_CODE` | *(optional)* | 3-letter hub airport code (e.g. `JFK`, `LHR`, `ORD`, `DFW`), or `none` to disable hub approach features. |
-| `HOME_AIRPORT_LAT`, `HOME_AIRPORT_LON` | — | Coordinates of your custom home airport. |
-| `HOME_AIRPORT_NAME` | `HOME_AIRPORT_CODE` | Display name for your home airport. |
-| `HOME_AIRPORT_RUNWAY_HDG` | — | Optional primary runway heading (`0`–`359`) for wind-based flow & extended approach corridors. |
+| `HOME_AIRPORT_CODE` | *(optional)* | IATA or ICAO code of your city's main airport (e.g. `JFK`, `LHR`, `ORD`, `HND`, `BOM`, `SYD`). Auto-fills coordinates, name, and runway heading for **1,150+ global airports**, or set `none` / leave blank for pure home mode. |
+| `HOME_AIRPORT_LAT`, `HOME_AIRPORT_LON` | *(auto)* | Optional coordinate overrides (only needed for small unlisted regional fields). |
+| `HOME_AIRPORT_NAME` | *(auto)* | Optional display name override for your home airport. |
+| `HOME_AIRPORT_RUNWAY_HDG` | *(auto)* | Optional primary runway heading override (`0`–`359`) for wind-based flow & extended approach corridors. |
 | `METAR_STATIONS` | *(auto)* | Comma-separated ICAO weather station IDs (e.g. `KJFK,KLGA`). Auto-discovers nearby stations around `HOME_LAT`/`HOME_LON` when unset. |
 | `DEFAULT_RADIUS_MI` / `FETCH_RADIUS_MI` | `25` / `70` | Default display radius and upstream ADS-B fetch radius (miles). |
 | `OVERHEAD_RADIUS_MI` / `OVERHEAD_TTL_SEC` | `3.5` / `1800` | Radius (miles) and retention window (seconds) for the Recently Overhead log. |
-| `POLL_SEC` / `POLL_MAX_SEC` | `4` / `10` | Shared ADS-B poll interval (backs off on HTTP 429 and pauses automatically when idle). |
-| `LOCAL_ADSB_URL` | — | Optional local `readsb`/`tar1090` `aircraft.json` URL (falls back to public feeds if unreachable). |
+| `POLL_SEC` / `POLL_MAX_SEC` | `10` (`2` local) / `30` | Shared ADS-B poll interval (gentle 10s default on public feeds, 2s with `LOCAL_ADSB_URL`; backs off on HTTP 429 and pauses automatically when idle). |
+| `ADSB_LOL_API_KEY` | — | Optional `adsb.lol` feeder or ad-hoc API key (sent as `x-api-key` only to `api.adsb.lol` for higher daily quotas). |
+| `LOCAL_ADSB_URL` | — | Optional home RTL-SDR receiver URL (`readsb` / `tar1090` / `ultrafeeder` / `piaware` `aircraft.json`). Automatically enables fast 2s local polling. |
+| `LOCAL_ADSB_ONLY` | `0` | Set to `1` with `LOCAL_ADSB_URL` to disable fallback to public feeds (100% local ADS-B reception). |
 | `UNITS` | `imperial` | Default display units: `imperial` (`ft`, `mi`, `kt`, `°F`) or `metric` (`m`, `km`, `km/h`, `°C`). Also toggleable live in **Controls**. |
 | `RADAR_PROVIDER` | `auto` | Weather radar tiles: `auto` (US NWS NEXRAD inside US coverage, Global **RainViewer** worldwide), `rainviewer`, or `nexrad`. Also switchable live in **Controls**. |
 | `READ_ONLY` | `0` | Set to `1` to block all `POST`/`DELETE` mutations and hide edit controls (ideal for shared/public kiosks). |
@@ -132,7 +131,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | Key | Action |
 | :--- | :--- |
 | `1` / `2` / `3` | Switch view: **Ceiling View** / **3D Yard** / **Map** |
-| `W` | Toggle live **NEXRAD weather radar** (Map view) |
+| `W` | Toggle live **weather radar** (RainViewer / NWS NEXRAD, Map view) |
 | `S` | Toggle **Sky Tonight** observatory briefing (Ceiling View / 3D Yard) |
 | `H` | Collapse or expand **Controls** |
 | `O` | Toggle **Recently Overhead** pass log |
@@ -161,6 +160,19 @@ See [`.env.example`](.env.example) for a copy-paste template.
 </details>
 
 <details>
+<summary><strong>Using Your Own Home RTL-SDR Receiver (Offline Local ADS-B)</strong></summary>
+
+Already running `ultrafeeder`, `readsb`, `tar1090`, or `piaware` / `dump1090-fa` on a Raspberry Pi or Unraid? Point OverMyHouse straight at your receiver's `aircraft.json` endpoint:
+
+- **ultrafeeder / readsb (Docker):** `LOCAL_ADSB_URL=http://ultrafeeder:80/data/aircraft.json`
+- **tar1090:** `LOCAL_ADSB_URL=http://<receiver-ip>/tar1090/data/aircraft.json`
+- **PiAware / dump1090-fa:** `LOCAL_ADSB_URL=http://<receiver-ip>:8080/data/aircraft.json`
+
+When `LOCAL_ADSB_URL` is set, OverMyHouse automatically switches to a snappy **2 s** local poll interval and displays live RSSI signal strength. Add `LOCAL_ADSB_ONLY=1` if you never want it to fall back to public feeds.
+
+</details>
+
+<details>
 <summary><strong>Drive Time Source (Airport Pickup "Leave By" Countdown)</strong></summary>
 
 Open **Controls → Drive time source** in the UI to pick a source once (saved in `data/drive_config.json` with mode `0600`; tokens/keys are write-only and never returned by any endpoint):
@@ -176,7 +188,7 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 
 - **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Enable `READ_ONLY=1` for shared or unauthenticated wall displays.
 - **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
-- **Respect community aviation feeds:** OverMyHouse queries free community-run services (`adsb.lol`, `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It shares one poller across all open tabs, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). Please **do not** run it as a high-traffic public multi-user website against free community feeds — or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
+- **Respect community aviation feeds & ODbL attribution:** OverMyHouse queries free community-run services (`adsb.lol` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/), `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It uses a gentle 10 s shared poll across all open tabs (with 30 fps client dead-reckoning), backs off on HTTP 429, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). If you run 24/7, set `ADSB_LOL_API_KEY` (free feeder/ad-hoc key) or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
 
 ---
 
