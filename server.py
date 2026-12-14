@@ -1,6 +1,6 @@
 """Overhead flights: tiny stdlib server. Caches free ADS-B feeds, serves the page, keeps the watch list."""
 import json, math, os, re, signal, threading, time, uuid, urllib.request, urllib.error
-import dfw_flow, http_pool, owners as owners_lib, routes as routes_lib
+import dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib
 from collections import deque
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -32,13 +32,40 @@ OWNER_MEM_MAX = int(os.environ.get("OWNER_MEM_MAX", str(owners_lib.MEM_MAX)))
 START_TIME = time.time()
 PORT = int(os.environ.get("PORT", "8080"))
 READ_ONLY = os.environ.get("READ_ONLY", "0").strip().lower() in ("1", "true", "yes")
+
+
+def parse_units(raw):
+    return "metric" if (raw or "").strip().lower() in ("metric", "si", "km") else "imperial"
+
+
+def is_us_nexrad_coverage(lat, lon):
+    return 18.0 <= lat <= 72.0 and -170.0 <= lon <= -64.0
+
+
+def parse_radar_provider(raw, lat, lon):
+    val = (raw or "auto").strip().lower()
+    if val in ("rainviewer", "global", "rv"):
+        return "rainviewer"
+    if val in ("nexrad", "us", "iem"):
+        return "nexrad"
+    return "nexrad" if is_us_nexrad_coverage(lat, lon) else "rainviewer"
+
+
+UNITS = parse_units(os.environ.get("UNITS", "imperial"))
+RADAR_DEFAULT = parse_radar_provider(os.environ.get("RADAR_PROVIDER", "auto"), HOME_LAT, HOME_LON)
+RAINVIEWER_URL = "https://api.rainviewer.com/public/weather-maps.json"
+RAINVIEWER_HOST = "https://tilecache.rainviewer.com"
+RAINVIEWER_TTL_SEC = 300
+RAINVIEWER_MAX_STALE_SEC = 1800
+radar_lock = threading.Lock()
+radar_cache = {"t": 0.0, "data": None, "error": None}
 HA_PUSH = os.environ.get("HA_PUSH", "0") == "1"
 HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 LOCAL_ADSB_URL = os.environ.get("LOCAL_ADSB_URL", "").strip()
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.0.2 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.1.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -1524,12 +1551,78 @@ def attach_ga(ac):
     return True, routes_lib.nearby_hint(ac.get("lat"), ac.get("lon"), alt, ac.get("vrate") or 0, NEARBY)
 
 
+def parse_rainviewer_payload(raw):
+    """Validate RainViewer weather-maps.json and return normalized tile metadata."""
+    if not isinstance(raw, dict):
+        return None
+    host = str(raw.get("host") or "").strip().rstrip("/")
+    if host != RAINVIEWER_HOST:
+        return None
+    past = (raw.get("radar") or {}).get("past") or []
+    frames = []
+    for item in past:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip()
+        ts = item.get("time")
+        if not isinstance(ts, (int, float)) or not re.fullmatch(r"/v2/radar/[A-Za-z0-9_-]{1,64}", path):
+            continue
+        frames.append({
+            "time": int(ts),
+            "tile_url": f"{host}{path}/256/{{z}}/{{x}}/{{y}}/2/1_1.png",
+        })
+    if not frames:
+        return None
+    latest = frames[-1]
+    return {
+        "ok": True,
+        "provider": "rainviewer",
+        "default_provider": RADAR_DEFAULT,
+        "tile_url": latest["tile_url"],
+        "time": latest["time"],
+        "max_native_zoom": 7,
+        "frames": frames[-6:],
+    }
+
+
+def get_rainviewer_radar(now=None, get=None):
+    """Fetch and cache the latest RainViewer global radar index (5-min TTL)."""
+    now = time.time() if now is None else now
+    get = get or _get_json
+    with radar_lock:
+        if radar_cache["data"] and now - radar_cache["t"] < RAINVIEWER_TTL_SEC:
+            return dict(radar_cache["data"])
+    err = None
+    parsed = None
+    try:
+        raw = get(RAINVIEWER_URL, timeout=6.0)
+        parsed = parse_rainviewer_payload(raw)
+        if not parsed:
+            err = "invalid RainViewer payload"
+    except Exception as e:
+        err = f"{type(e).__name__}"
+    with radar_lock:
+        if parsed:
+            radar_cache["t"] = now
+            radar_cache["data"] = parsed
+            radar_cache["error"] = None
+            return dict(parsed)
+        radar_cache["error"] = err
+        if radar_cache["data"] and now - radar_cache["t"] < RAINVIEWER_MAX_STALE_SEC:
+            stale = dict(radar_cache["data"])
+            stale["stale"] = True
+            return stale
+    return {"ok": False, "provider": "rainviewer", "default_provider": RADAR_DEFAULT, "error": err or "unavailable"}
+
+
 def build_meta():
     maybe_refresh_wx()
     return {
         "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
         "hub": HUB,
         "read_only": READ_ONLY,
+        "units": UNITS,
+        "radar_default": RADAR_DEFAULT,
         "airports": {k: {"lat": v[0], "lon": v[1], "name": v[2]} for k, v in AIRPORTS.items()},
         "nearby": nearby_public(),
         "dfw_flow": dfw_flow_state,
@@ -1625,7 +1718,7 @@ def build_state(compact=False):
             out.append(item_out)
         state = {
             "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
-            "hub": HUB, "read_only": READ_ONLY,
+            "hub": HUB, "read_only": READ_ONLY, "units": UNITS,
             "settings": settings, "drive": drive_public(pref),
             "dfw_flow": dfw_flow_state,
             "default_radius_mi": DEFAULT_RADIUS_MI, "max_radius_mi": FETCH_RADIUS_MI,
@@ -1671,7 +1764,7 @@ def ha_push_loop():
 CSP = ("default-src 'none'; script-src 'self'; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; "
-       "img-src 'self' data: https://tile.openstreetmap.org https://mesonet.agron.iastate.edu; connect-src 'self'; "
+       "img-src 'self' data: https://tile.openstreetmap.org https://mesonet.agron.iastate.edu https://tilecache.rainviewer.com; connect-src 'self'; "
        "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json",
@@ -1754,7 +1847,8 @@ class H(BaseHTTPRequestHandler):
                 "overhead_count": ovr_n, "route_cache_size": rt_n, "route_queue_size": rq_n,
                 "owner_cache_size": ow_n, "owner_queue_size": oq_n,
                 "sse_clients": sse_clients, "dfw_flow": dfw_flow_state["flow"] if dfw_flow_state else None,
-                "hub": HUB["code"] if HUB else None, "read_only": READ_ONLY,
+                "hub": HUB["code"] if HUB else None, "read_only": READ_ONLY, "units": UNITS,
+                "radar_default": RADAR_DEFAULT,
                 "local_adsb": bool(LOCAL_ADSB_URL),
                 "poll_s": poll_now, "drive_source": drive["source"], "drive": drive_status(),
                 "uptime_s": round(time.time() - START_TIME),
@@ -1762,6 +1856,12 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/meta":
             last_activity = time.time()
             return self.js(200, build_meta())
+        if path == "/api/satellites":
+            last_activity = time.time()
+            return self.js(200, satellites_lib.get_satellites(DATA_DIR, ua=UA))
+        if path == "/api/radar":
+            last_activity = time.time()
+            return self.js(200, get_rainviewer_radar())
         if path == "/api/events":
             last_activity = time.time()
             return self.stream_events()

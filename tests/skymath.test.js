@@ -72,3 +72,36 @@ for (let i = 1; i < gc.length; i++) {
 // Transpolar/northern arc DFW -> HND should curve well north of both endpoints (> 55°N)
 assert(Math.max(...gc.map((p) => p[0])) > 55, 'DFW->HND great circle arcs north');
 console.log('ALL ALT COLOR & GREAT CIRCLE CHECKS PASSED');
+
+// 11. imperial / metric unit formatting helpers
+assert.strictEqual(M.normUnits('metric'), 'metric');
+assert.strictEqual(M.normUnits('SI'), 'metric');
+assert.strictEqual(M.normUnits('km'), 'metric');
+assert.strictEqual(M.normUnits('imperial'), 'imperial');
+assert.strictEqual(M.normUnits(''), 'imperial');
+
+assert.strictEqual(M.fmtDist(10, 'imperial'), '10 mi');
+assert.strictEqual(M.fmtDist(10, 'metric'), '16.1 km');
+assert.strictEqual(M.fmtDist(25, 'metric', { round: true }), '40 km');
+assert.strictEqual(M.fmtDistCompact(14.9, 'imperial'), '15mi');
+assert.strictEqual(M.fmtDistCompact(14.9, 'metric'), '24km');
+
+assert.strictEqual(M.fmtAlt(10000, 'imperial'), '10,000 ft');
+assert.strictEqual(M.fmtAlt(10000, 'metric'), '3,048 m');
+assert.strictEqual(M.fmtSpeed(250, 'imperial'), '250 kt');
+assert.strictEqual(M.fmtSpeed(250, 'metric'), '463 km/h');
+assert.strictEqual(M.fmtSpeedSecondary(250, 'imperial'), '288 mph');
+assert.strictEqual(M.fmtSpeedSecondary(250, 'metric'), '250 kt');
+
+assert.strictEqual(M.fmtVRate(1200, 'imperial'), '▲ +1,200 fpm');
+assert.strictEqual(M.fmtVRate(-1000, 'metric'), '▼ -5.1 m/s');
+assert.strictEqual(M.fmtTemp(68, 'imperial'), '68°F');
+assert.strictEqual(M.fmtTemp(68, 'metric'), '20°C');
+
+const impRings = M.rangeRingSteps(25, 'imperial');
+assert.deepStrictEqual(impRings.inner.map((x) => x.label), ['5 mi', '10 mi', '15 mi']);
+assert.strictEqual(impRings.outer.label, '25 mi');
+const metRings = M.rangeRingSteps(25, 'metric');
+assert.deepStrictEqual(metRings.inner.map((x) => x.label), ['10 km', '20 km', '30 km']);
+assert.strictEqual(metRings.outer.label, '40 km');
+console.log('ALL UNIT CONVERSION CHECKS PASSED');

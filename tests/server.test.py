@@ -770,6 +770,130 @@ class PortabilityConfigTests(unittest.TestCase):
             S.READ_ONLY = orig_ro
             srv.shutdown(); srv.server_close()
 
+    def test_units_env_parsing_and_meta(self):
+        self.assertEqual(S.parse_units("metric"), "metric")
+        self.assertEqual(S.parse_units("SI"), "metric")
+        self.assertEqual(S.parse_units("km"), "metric")
+        self.assertEqual(S.parse_units("imperial"), "imperial")
+        self.assertEqual(S.parse_units(""), "imperial")
+        self.assertEqual(S.parse_units("bogus"), "imperial")
+        orig_units = S.UNITS
+        try:
+            S.UNITS = "metric"
+            self.assertEqual(S.build_meta()["units"], "metric")
+        finally:
+            S.UNITS = orig_units
+
+    def test_satellites_celestrak_parse_disk_cache_and_stale_fallback(self):
+        import satellites as SAT
+        sample = [
+            {"NORAD_CAT_ID": 99999, "OBJECT_NAME": "IGNORE ME", "EPOCH": "2026-12-13T20:00:00",
+             "INCLINATION": 51.6, "RA_OF_ASC_NODE": 100.0, "ECCENTRICITY": 0.0007,
+             "ARG_OF_PERICENTER": 120.0, "MEAN_ANOMALY": 200.0, "MEAN_MOTION": 15.5},
+            {"NORAD_CAT_ID": 25544, "OBJECT_NAME": "ISS (ZARYA)", "EPOCH": "2026-12-13T20:08:02.501376",
+             "INCLINATION": 51.6312, "RA_OF_ASC_NODE": 130.959, "ECCENTRICITY": 0.00071206,
+             "ARG_OF_PERICENTER": 126.1271, "MEAN_ANOMALY": 234.0378, "MEAN_MOTION": 15.49864811,
+             "MEAN_MOTION_DOT": 0.00015},
+            {"NORAD_CAT_ID": 48274, "OBJECT_NAME": "CSS (TIANHE)", "EPOCH": "2026-12-13T22:42:18.551520",
+             "INCLINATION": 41.4711, "RA_OF_ASC_NODE": 309.5147, "ECCENTRICITY": 0.00066816,
+             "ARG_OF_PERICENTER": 71.6202, "MEAN_ANOMALY": 288.5363, "MEAN_MOTION": 15.60364537},
+            {"NORAD_CAT_ID": 20580, "OBJECT_NAME": "HST", "EPOCH": "2026-12-13T23:24:35.256384",
+             "INCLINATION": 28.4738, "RA_OF_ASC_NODE": 290.0755, "ECCENTRICITY": 0.00020239,
+             "ARG_OF_PERICENTER": 351.7152, "MEAN_ANOMALY": 8.3411, "MEAN_MOTION": 15.32618643},
+        ]
+        parsed = SAT.parse_gp_records(sample)
+        self.assertEqual([r["name"] for r in parsed], ["ISS", "Tiangong", "Hubble"])
+        self.assertTrue(parsed[0]["epoch"].endswith("Z"))
+
+        with tempfile.TemporaryDirectory() as td:
+            SAT.reset_cache()
+            calls = {"n": 0}
+            def fake_ok(url):
+                calls["n"] += 1
+                return sample
+            def fake_fail(url):
+                calls["n"] += 1
+                raise OSError("celestrak offline")
+            try:
+                r1 = SAT.get_satellites(td, now=10000.0, get=fake_ok)
+                r2 = SAT.get_satellites(td, now=20000.0, get=fake_ok)  # within 12h TTL
+                self.assertTrue(r1["ok"] and r2["ok"])
+                self.assertEqual(calls["n"], 1)
+                self.assertTrue((Path(td) / "satellites.json").is_file())
+
+                # Cold restart reads disk cache without hitting CelesTrak
+                SAT.reset_cache()
+                r3 = SAT.get_satellites(td, now=25000.0, get=fake_fail)
+                self.assertTrue(r3["ok"])
+                self.assertFalse(r3["stale"])
+                self.assertEqual(calls["n"], 1)
+
+                # After 12h TTL expires and CelesTrak fails, serves stale cache up to 7d
+                r4 = SAT.get_satellites(td, now=10000.0 + SAT.TTL_SEC + 60, get=fake_fail)
+                self.assertTrue(r4["ok"] and r4["stale"])
+                self.assertEqual(calls["n"], 2)
+            finally:
+                SAT.reset_cache()
+
+    def test_rainviewer_provider_parsing_and_validation(self):
+        # Auto chooses NEXRAD in US coverage and RainViewer globally
+        self.assertEqual(S.parse_radar_provider("auto", 40.7128, -74.0060), "nexrad")
+        self.assertEqual(S.parse_radar_provider("auto", 51.5072, -0.1276), "rainviewer")
+        self.assertEqual(S.parse_radar_provider("auto", 35.6762, 139.6503), "rainviewer")
+        self.assertEqual(S.parse_radar_provider("rainviewer", 40.7128, -74.0060), "rainviewer")
+        self.assertEqual(S.parse_radar_provider("nexrad", 51.5072, -0.1276), "nexrad")
+
+        # Strict payload validation (host & path allowlist)
+        good = S.parse_rainviewer_payload({
+            "host": "https://tilecache.rainviewer.com",
+            "radar": {"past": [
+                {"time": 1700000000, "path": "/v2/radar/abc123"},
+                {"time": 1700000600, "path": "/v2/radar/def456"},
+            ]},
+        })
+        self.assertIsNotNone(good)
+        self.assertTrue(good["ok"])
+        self.assertEqual(good["time"], 1700000600)
+        self.assertEqual(good["tile_url"], "https://tilecache.rainviewer.com/v2/radar/def456/256/{z}/{x}/{y}/2/1_1.png")
+        self.assertEqual(good["max_native_zoom"], 7)
+
+        # Reject evil host or traversal path
+        self.assertIsNone(S.parse_rainviewer_payload({
+            "host": "https://evil.example",
+            "radar": {"past": [{"time": 1700000000, "path": "/v2/radar/abc123"}]},
+        }))
+        self.assertIsNone(S.parse_rainviewer_payload({
+            "host": "https://tilecache.rainviewer.com",
+            "radar": {"past": [{"time": 1700000000, "path": "/v2/radar/../evil"}]},
+        }))
+        self.assertIn("https://tilecache.rainviewer.com", S.CSP)
+
+    def test_rainviewer_caching_and_stale_fallback(self):
+        orig_cache = dict(S.radar_cache)
+        calls = {"n": 0}
+        def fake_ok(url, timeout=6.0, headers=None):
+            calls["n"] += 1
+            return {
+                "host": "https://tilecache.rainviewer.com",
+                "radar": {"past": [{"time": 1700001200, "path": "/v2/radar/feed99"}]},
+            }
+        def fake_fail(url, timeout=6.0, headers=None):
+            calls["n"] += 1
+            raise OSError("network down")
+        try:
+            S.radar_cache.update({"t": 0.0, "data": None, "error": None})
+            r1 = S.get_rainviewer_radar(now=1000.0, get=fake_ok)
+            r2 = S.get_rainviewer_radar(now=1100.0, get=fake_ok)  # within 300s TTL -> cached
+            self.assertTrue(r1["ok"] and r2["ok"])
+            self.assertEqual(calls["n"], 1)
+            # After TTL expires and upstream fails, serves stale cached frame up to 30m
+            r3 = S.get_rainviewer_radar(now=1400.0, get=fake_fail)
+            self.assertTrue(r3["ok"])
+            self.assertTrue(r3.get("stale"))
+            self.assertEqual(calls["n"], 2)
+        finally:
+            S.radar_cache.update(orig_cache)
+
 
 if __name__ == "__main__":
     unittest.main()

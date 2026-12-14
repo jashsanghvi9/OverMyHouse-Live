@@ -79,6 +79,20 @@
             <button type="button" id="t-no" aria-pressed="false">No tolls</button>
           </div>
         </div>
+        <div class="row">
+          <span>Units</span>
+          <div class="seg" role="group" aria-label="Display units">
+            <button type="button" id="u-imp" aria-pressed="true">Imperial</button>
+            <button type="button" id="u-met" aria-pressed="false">Metric</button>
+          </div>
+        </div>
+        <div class="row">
+          <span>Weather radar</span>
+          <div class="seg" role="group" aria-label="Weather radar source">
+            <button type="button" id="rx-rv" aria-pressed="false">Global</button>
+            <button type="button" id="rx-nx" aria-pressed="true">US NEXRAD</button>
+          </div>
+        </div>
         <div class="row" id="rot-row">
           <label for="rot">Room rotation</label>
           <input id="rot" type="range" min="0" max="355" step="5" value="0">
@@ -89,9 +103,9 @@
           <span id="radius-wrap">
             <label for="radius">Radius</label>
             <select id="radius">
-              <option>10</option><option>15</option><option selected>25</option><option>40</option><option>60</option><option>70</option>
+              <option value="10">10</option><option value="15">15</option><option value="25" selected>25</option><option value="40">40</option><option value="60">60</option><option value="70">70</option>
             </select>
-            <span>mi</span>
+            <span id="radius-unit">mi</span>
           </span>
           <button type="button" id="drive-open" class="link-btn">Drive time source</button>
           <a id="kiosk-link" href="?kiosk=1">Kiosk mode</a>
@@ -122,7 +136,7 @@
             <span>Map</span>
           </button>
         </div>
-        <button type="button" id="toggle-radar" class="dock-btn" aria-pressed="false" title="Toggle live NEXRAD storm & rain radar (W)">
+        <button type="button" id="toggle-radar" class="dock-btn" aria-pressed="false" title="Toggle live precipitation &amp; storm radar (W)">
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 10.5h7.6a2.4 2.4 0 0 0 .3-4.8A3.6 3.6 0 0 0 5.1 4.8 2.8 2.8 0 0 0 4.2 10.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.5 12.8l-.7 1.4M8.3 12.8l-.7 1.4M11.1 12.8l-.7 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
           <span>Radar</span>
         </button>
@@ -229,8 +243,8 @@
       <span class="leg-item"><span class="dot landing"></span><span id="leg-approach">Approach</span></span>
       <span class="leg-item"><span class="dot plain"></span>Other</span>
       <span class="leg-item"><span class="dot watched"></span>Watched</span>
-      <span class="leg-item alt-key" title="Trail altitude scale: surface to 40,000 ft"><span>0</span><span class="alt-bar"></span><span>40k ft</span></span>
-      <span id="wx-key" class="leg-item wx-key" hidden title="Live NWS NEXRAD precipitation intensity"><span>Rain</span><span class="wx-bar"></span><span>Storm</span></span>
+      <span id="alt-key" class="leg-item alt-key" title="Trail altitude scale: surface to 40,000 ft"><span>0</span><span class="alt-bar"></span><span id="alt-key-max">40k ft</span></span>
+      <span id="wx-key" class="leg-item wx-key" hidden title="Live precipitation intensity"><span id="wx-src">Rain</span><span id="wx-bar" class="wx-bar"></span><span>Storm</span></span>
       <span id="feed" class="feed"></span>
       <span id="ago" class="ago"></span>
     </footer>
@@ -240,6 +254,7 @@
   <script src="/icons.js"></script>
   <script src="/names.js"></script>
   <script src="/astronomy.js"></script>
+  <script src="/satellites.js"></script>
   <script src="/sky.js"></script>
   <script src="/fpv.js"></script>
   <script src="/app.js"></script>

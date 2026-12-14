@@ -574,6 +574,9 @@ body.view-sky #legend, body.view-fpv #legend { max-width: calc(100vw - 2.4rem); 
   display: inline-block; width: 3.2rem; height: .34rem; border-radius: 999px;
   background: linear-gradient(90deg, #32d74b 0%, #ffd60a 35%, #ff9f0a 60%, #ff3b30 82%, #bf5af2 100%);
 }
+.wx-bar.rv {
+  background: linear-gradient(90deg, #70c6ff 0%, #1f8cff 38%, #ffb703 70%, #ff3b5c 100%);
+}
 .wx-tiles { filter: saturate(1.18) contrast(1.06); }
 .mil-badge {
   display: inline-block; margin-left: .32rem; padding: .02rem .28rem; border-radius: .24rem;
@@ -923,6 +926,10 @@ body:not(.view-sky):not(.view-fpv) .sky-guide, body.kiosk .sky-guide, .sky-guide
   border-color: rgba(196, 154, 255, .45);
   background: linear-gradient(135deg, rgba(168, 112, 255, .14), rgba(11, 17, 32, .8));
 }
+.sg-item.tone-sat {
+  border-color: rgba(94, 242, 214, .45);
+  background: linear-gradient(135deg, rgba(94, 242, 214, .14), rgba(11, 17, 32, .82));
+}
 .sg-top { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-bottom: .2rem; }
 .sg-badge {
   display: inline-block; font-size: .58rem; font-weight: 700; letter-spacing: .09em;
@@ -935,6 +942,17 @@ body:not(.view-sky):not(.view-fpv) .sky-guide, body.kiosk .sky-guide, .sky-guide
 .sg-item.tone-moon .sg-badge { background: rgba(212, 228, 255, .18); color: #e4eeff; }
 .sg-item.tone-sun .sg-badge { background: rgba(255, 184, 76, .22); color: #ffd48a; }
 .sg-item.tone-star .sg-badge { background: rgba(120, 172, 255, .18); color: #b8d6ff; }
+.sg-item.tone-sat .sg-badge { background: rgba(94, 242, 214, .24); color: #9effec; }
+.sg-item.tone-info .sg-badge { background: rgba(148, 176, 220, .18); color: #cfe0f8; }
+.sat-mk { display: flex; align-items: center; gap: 5px; pointer-events: none; }
+.sat-mk svg { width: 22px; height: 22px; filter: drop-shadow(0 0 6px rgba(94, 242, 214, .75)); }
+.sat-mk .sat-lbl {
+  white-space: nowrap; padding: 2px 6px; border-radius: 5px;
+  background: rgba(4, 10, 20, .82); border: 1px solid rgba(94, 242, 214, .48);
+  color: #a8fff0; font: 600 10.5px/1.2 var(--mono); letter-spacing: .02em;
+  text-shadow: 0 1px 3px #000;
+}
+.sat-mk .sat-lbl small { display: block; color: rgba(200, 232, 248, .8); font-weight: 500; font-size: 9.5px; }
 .sg-aim {
   font-size: .6rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
   color: rgba(126, 232, 255, .72);

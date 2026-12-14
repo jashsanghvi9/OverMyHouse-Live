@@ -25,7 +25,7 @@ jobs:
           node-version: "22"
       - name: Python syntax & unit tests
         run: |
-          python3 -m py_compile server.py routes.py http_pool.py dfw_flow.py owners.py
+          python3 -m py_compile server.py routes.py http_pool.py dfw_flow.py owners.py satellites.py
           python3 tests/routes.test.py
           python3 tests/server.test.py
       - name: JavaScript syntax & unit tests

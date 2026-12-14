@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.0.2</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.1.0</Repository>
   <Registry>https://ghcr.io/jashsanghvi9/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
@@ -26,6 +26,8 @@
   <Config Name="Home Airport Name" Target="HOME_AIRPORT_NAME" Default="" Mode="" Description="Friendly airport name (e.g. John F. Kennedy Intl)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Home Airport Runway Heading" Target="HOME_AIRPORT_RUNWAY_HDG" Default="" Mode="" Description="Optional primary runway heading in degrees (0-359) for wind-based flow and approach corridors." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="METAR Stations (Optional)" Target="METAR_STATIONS" Default="" Mode="" Description="Comma-separated ICAO weather station IDs (e.g. KJFK,KLGA). Leave blank to auto-discover nearby stations." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Display Units" Target="UNITS" Default="imperial" Mode="" Description="Default display units: 'imperial' (ft, mi, kt) or 'metric' (m, km, km/h). Users can also toggle live in Controls." Type="Variable" Display="always" Required="false" Mask="false">imperial</Config>
+  <Config Name="Weather Radar Provider" Target="RADAR_PROVIDER" Default="auto" Mode="" Description="Weather radar tiles: 'auto' (US NEXRAD inside US, Global RainViewer worldwide), 'rainviewer', or 'nexrad'." Type="Variable" Display="advanced" Required="false" Mask="false">auto</Config>
   <Config Name="Read-Only Mode" Target="READ_ONLY" Default="0" Mode="" Description="Set to 1 to disable edits (watch list, drive config, settings) for shared/public kiosk displays." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
   <Config Name="Local ADS-B Feed URL (Optional)" Target="LOCAL_ADSB_URL" Default="" Mode="" Description="Optional local readsb/tar1090 aircraft.json URL (e.g. http://ultrafeeder:80/data/aircraft.json). Falls back to public feeds if unreachable." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Poll Interval (Seconds)" Target="POLL_SEC" Default="4" Mode="" Description="Shared ADS-B polling interval in seconds (auto-pauses when no viewer is open)." Type="Variable" Display="advanced" Required="false" Mask="false">4</Config>

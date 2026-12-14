@@ -12,8 +12,8 @@ const Fpv = (() => {
   const D2R = Math.PI / 180;
   let st = null, recvAt = 0, active = false, W = 0, H = 0, cx = 0, cy = 0, focal = 500, dpr = 1;
   let yaw = 0, pitch = 22, fov = 75;            // camera: yaw = compass bearing you face, pitch = degrees up
-  let radiusMi = 25, onPick = null, hits = [], selectedHex = null, fullTrack = null, filterFn = null;
-  let aimed = false, starPts = null, astroSnap = null, astroAt = 0, highlight = null;
+  let radiusMi = 25, units = 'imperial', onPick = null, hits = [], selectedHex = null, fullTrack = null, filterFn = null;
+  let aimed = false, starPts = null, astroSnap = null, astroAt = 0, highlight = null, satList = [], satArcCache = new Map();
   const skyTimeParam = qs.get('skytime');
   const skyNowDate = () => (skyTimeParam && !Number.isNaN(Date.parse(skyTimeParam)) ? new Date(skyTimeParam) : new Date());
 
@@ -329,6 +329,68 @@ const Fpv = (() => {
     ctx.restore();
   }
 
+  function drawSatellites() {
+    if (!showStars || typeof SkySats === 'undefined' || !satList.length || !st || !st.home) return;
+    const nowMs = skyNowDate().getTime();
+    const o = obs();
+    const obsE = SkySats.observerECEF(o.lat, o.lon, o.h);
+    const metric = units === 'metric';
+    ctx.save();
+    for (const sat of satList) {
+      const p = SkySats.propagateAt(sat, nowMs, obsE);
+      if (!p || !p.aboveHorizon) continue;
+      let c = satArcCache.get(sat.id);
+      if (!c || Math.abs(nowMs - c.ms) > 30000) {
+        c = { ms: nowMs, pts: SkySats.skyArc(sat, nowMs, o.lat, o.lon, o.h, 10) };
+        satArcCache.set(sat.id, c);
+      }
+      if (c.pts.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = p.sunlit ? p.color : 'rgba(160,195,240,.45)';
+        ctx.globalAlpha = p.sunlit ? 0.55 : 0.3;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 7]);
+        ctx.beginPath();
+        let started = false;
+        for (const pt of c.pts) {
+          const sp = project(pt.az, pt.el);
+          if (!sp || sp.x < -300 || sp.x > W + 300 || sp.y < -300 || sp.y > H + 300) { started = false; continue; }
+          if (started) ctx.lineTo(sp.x, sp.y); else { ctx.moveTo(sp.x, sp.y); started = true; }
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+      const sp = project(p.az, p.el);
+      if (!sp || sp.x < -40 || sp.x > W + 40 || sp.y < 36 || sp.y > H + 40) continue;
+      const sz = 8;
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      const gl = ctx.createRadialGradient(0, 0, 0, 0, 0, sz * 3);
+      gl.addColorStop(0, p.sunlit ? p.color : 'rgba(160,190,230,.55)');
+      gl.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, sz * 3, 0, 6.2832); ctx.fill();
+      ctx.rotate(-0.42);
+      ctx.strokeStyle = p.sunlit ? p.color : '#b8d0f0';
+      ctx.fillStyle = p.sunlit ? p.color : '#b8d0f0';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(-sz * 1.35, 0); ctx.lineTo(sz * 1.35, 0); ctx.stroke();
+      ctx.fillRect(-sz * 1.28, -sz * 0.55, sz * 0.42, sz * 1.1);
+      ctx.fillRect(sz * 0.86, -sz * 0.55, sz * 0.42, sz * 1.1);
+      ctx.beginPath(); ctx.arc(0, 0, sz * 0.35, 0, 6.2832); ctx.fill();
+      ctx.restore();
+      const altTxt = metric ? `${Math.round(p.altKm)} km` : `${Math.round(p.altKm / 1.609344)} mi`;
+      const tag = p.visible ? ' · VISIBLE' : (p.sunlit ? '' : ' · SHADOW');
+      ctx.fillStyle = p.sunlit ? p.color : '#cde0ff';
+      ctx.shadowColor = '#000'; ctx.shadowBlur = 5;
+      ctx.font = `700 12px ${FF}`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(`${p.name} · ${altTxt} · ${Math.round(p.el)}°${tag}`, sp.x + 16, sp.y);
+      ctx.shadowBlur = 0;
+    }
+    ctx.restore();
+  }
+
   // subtle sky elevation rings (15°, 30°, 60°) + zenith crosshair for spatial orientation
   function drawSkyGrid() {
     ctx.save();
@@ -537,7 +599,8 @@ const Fpv = (() => {
         const ex = side < 0 ? left + 4 : right - 4;
         ctx.fillStyle = '#ffb347'; ctx.font = `700 10.5px ${FF}`;
         ctx.textAlign = side < 0 ? 'right' : 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(side < 0 ? `◀ ${hubCode} ${Math.round(dfw.range / 1609)}mi` : `${hubCode} ${Math.round(dfw.range / 1609)}mi ▶`, ex, topY + 12);
+        const hubDist = M.fmtDistCompact(dfw.range / 1609.344, units);
+        ctx.fillText(side < 0 ? `◀ ${hubCode} ${hubDist}` : `${hubCode} ${hubDist} ▶`, ex, topY + 12);
       }
     }
 
@@ -580,6 +643,7 @@ const Fpv = (() => {
     drawSky(dfw, astro);
     drawStars(astro);
     drawCelestial(now, astro);
+    drawSatellites();
     drawSkyGrid();
     drawGround();
     drawAirports();
@@ -597,11 +661,12 @@ const Fpv = (() => {
       const mi = p.range / 1609.344;
       const onScreen = Boolean(p.s && p.el >= -0.5 && p.s.x >= 10 && p.s.x <= W - 10 && p.s.y >= 46 && p.s.y <= H - 10);
       if (w && (!onScreen || p.el < 0)) {
-        const eta = a.eta_min != null ? `~${Math.max(0, Math.round(a.eta_min - elapsedFor(a, now) / 60))}m` : `${Math.round(mi)}mi`;
+        const distCmp = M.fmtDistCompact(mi, units);
+        const eta = a.eta_min != null ? `~${Math.max(0, Math.round(a.eta_min - elapsedFor(a, now) / 60))}m` : distCmp;
         offscreenWatched.push({
           azr: angDelta(yaw, p.az),
           name: w.label || w.query,
-          sub: p.el < 0 ? `${Math.round(mi)}mi (horizon)` : eta,
+          sub: p.el < 0 ? `${distCmp} (horizon)` : eta,
         });
       }
       if (!p.s || p.el < -0.5) continue;
@@ -735,7 +800,7 @@ const Fpv = (() => {
       const hint = a.hint && a.hint.hint ? `${a.hint.hint} (guess)` : '';
       const mid = [rte, own, ga, hint].filter(Boolean).join(' · ');
       const alt = Math.round((a.alt + ((a.vrate || 0) * elapsedFor(a, now)) / 60) / 100) * 100;
-      const sub = `${vArrow(a)}${alt.toLocaleString('en-US')} ft · ${a.gs ?? '—'} kt${w && a.eta_min != null ? ` · ~${Math.max(0, Math.round(a.eta_min - elapsedFor(a, now) / 60))}m` : ''}`;
+      const sub = `${vArrow(a)}${M.fmtAlt(alt, units)} · ${M.fmtSpeed(a.gs, units)}${w && a.eta_min != null ? ` · ~${Math.max(0, Math.round(a.eta_min - elapsedFor(a, now) / 60))}m` : ''}`;
 
       const f1 = `700 ${w ? 15 : 12.5}px ${FF}`;
       const f2 = `600 ${w ? 12 : 10.5}px ${FF}`;
@@ -996,6 +1061,8 @@ const Fpv = (() => {
     },
     setActive(on) { active = on; if (!on && compassOn) stopCompass(); if (on) { resize(); draw(performance.now()); } },
     setRadius(mi) { radiusMi = Number(mi) || 25; if (active) draw(performance.now()); },
+    setUnits(u) { units = M.normUnits(u); if (active) draw(performance.now()); },
+    setSatellites(list) { satList = Array.isArray(list) ? list : []; satArcCache.clear(); if (active) draw(performance.now()); },
     setSelected(hx) { selectedHex = hx || null; if (!selectedHex) fullTrack = null; if (active) draw(performance.now()); },
     setFullTrack(tr) { fullTrack = tr || null; if (active) draw(performance.now()); },
     setFilter(fn) { filterFn = fn || null; if (active) draw(performance.now()); },

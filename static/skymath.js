@@ -144,6 +144,94 @@
     return pts;
   }
 
-  const api = { azel, project, advance, extrapolate, ecef, orientationToLook, altColor, greatCircle, FT };
+  const MI_TO_M = 1609.344;
+  const MI_TO_KM = 1.609344;
+  const KT_TO_KMH = 1.852;
+  const KT_TO_MPH = 1.15078;
+  const FPM_TO_MS = 0.00508;
+
+  function normUnits(u) {
+    const s = String(u || '').trim().toLowerCase();
+    return (s === 'metric' || s === 'si' || s === 'km') ? 'metric' : 'imperial';
+  }
+
+  function fmtNum(n) {
+    return Math.round(n).toLocaleString('en-US');
+  }
+
+  function fmtDist(mi, units, opts) {
+    if (mi == null || !Number.isFinite(Number(mi))) return '—';
+    const metric = normUnits(units) === 'metric';
+    const val = Number(mi) * (metric ? MI_TO_KM : 1);
+    const num = opts && opts.round ? Math.round(val) : Number(val.toFixed(1));
+    return `${num} ${metric ? 'km' : 'mi'}`;
+  }
+
+  function fmtDistCompact(mi, units) {
+    if (mi == null || !Number.isFinite(Number(mi))) return '—';
+    const metric = normUnits(units) === 'metric';
+    const val = Math.round(Number(mi) * (metric ? MI_TO_KM : 1));
+    return `${val}${metric ? 'km' : 'mi'}`;
+  }
+
+  function fmtAlt(ft, units) {
+    if (ft == null || !Number.isFinite(Number(ft))) return '—';
+    const metric = normUnits(units) === 'metric';
+    if (metric) return `${fmtNum(Number(ft) * FT)} m`;
+    return `${fmtNum(Number(ft))} ft`;
+  }
+
+  function fmtSpeed(kt, units) {
+    if (kt == null || !Number.isFinite(Number(kt))) return '—';
+    const metric = normUnits(units) === 'metric';
+    if (metric) return `${fmtNum(Number(kt) * KT_TO_KMH)} km/h`;
+    return `${fmtNum(Number(kt))} kt`;
+  }
+
+  function fmtSpeedSecondary(kt, units) {
+    if (kt == null || !Number.isFinite(Number(kt))) return '';
+    const metric = normUnits(units) === 'metric';
+    if (metric) return `${fmtNum(Number(kt))} kt`;
+    return `${fmtNum(Number(kt) * KT_TO_MPH)} mph`;
+  }
+
+  function fmtVRate(fpm, units) {
+    if (fpm == null || !Number.isFinite(Number(fpm))) return '';
+    const v = Number(fpm);
+    const arrow = v > 0 ? '▲ +' : '▼ ';
+    if (normUnits(units) === 'metric') {
+      const ms = (v * FPM_TO_MS).toFixed(1);
+      return `${arrow}${ms} m/s`;
+    }
+    return `${arrow}${fmtNum(v)} fpm`;
+  }
+
+  function fmtTemp(tempF, units) {
+    if (tempF == null || !Number.isFinite(Number(tempF))) return '';
+    if (normUnits(units) === 'metric') return `${Math.round((Number(tempF) - 32) * 5 / 9)}°C`;
+    return `${Math.round(Number(tempF))}°F`;
+  }
+
+  function rangeRingSteps(radiusMi, units) {
+    const metric = normUnits(units) === 'metric';
+    const rMi = Number(radiusMi) || 25;
+    if (metric) {
+      const outerKm = Math.round(rMi * MI_TO_KM);
+      const inner = [10, 20, 30, 50, 75, 100]
+        .filter((km) => km / MI_TO_KM < rMi - 3)
+        .map((km) => ({ meters: km * 1000, label: `${km} km` }));
+      return { inner, outer: { meters: rMi * MI_TO_M, label: `${outerKm} km` } };
+    }
+    const inner = [5, 10, 15, 25, 40]
+      .filter((r) => r < rMi - 3)
+      .map((r) => ({ meters: r * MI_TO_M, label: `${r} mi` }));
+    return { inner, outer: { meters: rMi * MI_TO_M, label: `${rMi} mi` } };
+  }
+
+  const api = {
+    azel, project, advance, extrapolate, ecef, orientationToLook, altColor, greatCircle, FT,
+    MI_TO_KM, KT_TO_KMH, normUnits, fmtDist, fmtDistCompact, fmtAlt, fmtSpeed, fmtSpeedSecondary,
+    fmtVRate, fmtTemp, rangeRingSteps,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SkyMath = api;
 })(typeof self !== 'undefined' ? self : this);

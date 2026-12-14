@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 RUN useradd --create-home --uid 1000 app && mkdir -p /data && chown app:app /data
 WORKDIR /app
-COPY server.py routes.py http_pool.py dfw_flow.py owners.py nearby_airports.json .
+COPY server.py routes.py http_pool.py dfw_flow.py owners.py satellites.py nearby_airports.json .
 COPY static ./static
 USER app
 EXPOSE 8080

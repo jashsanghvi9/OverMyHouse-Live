@@ -30,5 +30,6 @@ run this dashboard for personal/home use rather than high-traffic public sites:
 - Flight routes & aircraft registrations: adsb.lol routeset, adsbdb.com, VRS standing data, hexdb.io
 - Airport & runway reference data: OurAirports (Public Domain) — https://ourairports.com
 - Aviation weather (METAR): NOAA / FAA Aviation Weather Center — https://aviationweather.gov
-- Live US weather radar tiles: Iowa Environmental Mesonet (NWS NEXRAD) — https://mesonet.agron.iastate.edu
+- Live weather radar tiles: RainViewer (global precipitation) — https://www.rainviewer.com; Iowa Environmental Mesonet (US NWS NEXRAD) — https://mesonet.agron.iastate.edu
+- Bright satellite orbital elements (ISS, Tiangong, Hubble): CelesTrak — https://celestrak.org
 - Optional drive-time routing: TomTom Routing API, OSRM, or your own Home Assistant sensors

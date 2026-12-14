@@ -65,7 +65,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK -e HOME_AIRPORT_LAT=40.6413 -e HOME_AIRPORT_LON=-73.7781 \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.0.2
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.1.0
 ```
 
 ### Option C: Unraid
@@ -85,8 +85,13 @@ HOME_LAT=40.7128 HOME_LON=-74.0060 HOME_AIRPORT_CODE=JFK HOME_AIRPORT_LAT=40.641
 | Category | What's Built In |
 | :--- | :--- |
 | **3 Live Views** | **Map** (dark OSM + range rings + full selected flight path + runway flow), **Ceiling View** (projector-ready zenith view with room rotation), **3D Yard** (true perspective HUD + phone Compass/AR) |
+<<<<<<< HEAD
 | **Live Weather** | Toggleable **NWS NEXRAD** storm/rain radar overlay (`W`, 5-min auto-refresh) + automatic nearby **METAR** weather badges & wind-based runway flow |
+| **Sky Observatory** | Pure-JS real-time **Sun**, **Moon** (+ phase illumination), **5 bright planets** (Mercury–Saturn), **10 constellations** & spectral stars, **10 annual meteor showers**, **live ISS / Tiangong / Hubble passes** with orbital sky arcs & Earth-shadow visibility, dynamic twilight tinting, and clickable **Sky Tonight** briefing (`S`) |
+=======
+| **Live Weather** | Toggleable **Global RainViewer** & **US NWS NEXRAD** storm/rain radar overlay (`W`, 5-min auto-refresh) + automatic nearby **METAR** weather badges & wind-based runway flow |
 | **Sky Observatory** | Pure-JS real-time **Sun**, **Moon** (+ phase illumination), **5 bright planets** (Mercury–Saturn), **10 constellations** & spectral stars, **10 annual meteor showers**, dynamic twilight tinting, and clickable **Sky Tonight** briefing (`S`) |
+>>>>>>> 39ab7ea (feat: add Global RainViewer weather radar with auto US NEXRAD detection)
 | **Traffic Filters** | Live filter chips (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`) synced across all 3 views; watched, selected, and emergency (`7700`/`7600`/`7500`) aircraft always stay visible |
 | **Owner & Route Intel** | Automatic background registered-owner lookup for private jets (`PVT`), helicopters, GA, military (`MIL`), and overhead passes (30-day cache + trustee detection), plus origin→destination routes & plain-English airline/aircraft names |
 | **Pickup & History** | Server-synced **Watched Flights** with live **"Leave by"** countdowns (TomTom, Home Assistant, or free OSRM drive times) + rolling 30-min **Recently Overhead (`O`)** pass log |
@@ -114,6 +119,8 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `OVERHEAD_RADIUS_MI` / `OVERHEAD_TTL_SEC` | `3.5` / `1800` | Radius (miles) and retention window (seconds) for the Recently Overhead log. |
 | `POLL_SEC` / `POLL_MAX_SEC` | `4` / `10` | Shared ADS-B poll interval (backs off on HTTP 429 and pauses automatically when idle). |
 | `LOCAL_ADSB_URL` | — | Optional local `readsb`/`tar1090` `aircraft.json` URL (falls back to public feeds if unreachable). |
+| `UNITS` | `imperial` | Default display units: `imperial` (`ft`, `mi`, `kt`, `°F`) or `metric` (`m`, `km`, `km/h`, `°C`). Also toggleable live in **Controls**. |
+| `RADAR_PROVIDER` | `auto` | Weather radar tiles: `auto` (US NWS NEXRAD inside US coverage, Global **RainViewer** worldwide), `rainviewer`, or `nexrad`. Also switchable live in **Controls**. |
 | `READ_ONLY` | `0` | Set to `1` to block all `POST`/`DELETE` mutations and hide edit controls (ideal for shared/public kiosks). |
 | `HA_PUSH`, `HA_URL`, `HA_TOKEN` | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. |
 
@@ -144,6 +151,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `kiosk` | `?kiosk=1` | Hides controls & cursor, enlarges labels, enables Wake Lock & ±3 px anti-burn-in shift. |
 | `flip` | `?flip=x` / `y` / `xy` | Mirrors display for ceiling or rear projection. |
 | `r` | `?r=25` | Initial map radius in miles (`10`–`70`). |
+| `units` | `?units=metric` | Overrides display units (`imperial` or `metric`) for kiosk/bookmarks. |
 | `rot` | `?rot=90` | Overrides room rotation (degrees clockwise) for Ceiling View. |
 | `stars` | `?stars=0` | Disables celestial overlay (stars, planets, constellations, meteor radiants). |
 | `skytime` | `?skytime=2026-12-14T03:00:00Z` | Preview the Sky Observatory at any UTC timestamp. |
@@ -168,7 +176,7 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 
 - **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Enable `READ_ONLY=1` for shared or unauthenticated wall displays.
 - **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
-- **Respect community aviation feeds:** OverMyHouse queries free community-run services (`adsb.lol`, `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, OpenStreetMap, Iowa Environmental Mesonet). It shares one poller across all open tabs, pauses automatically when idle, and caches routes (6 h) and aircraft owners (30 d). Please **do not** run it as a high-traffic public multi-user website against free community feeds — or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
+- **Respect community aviation feeds:** OverMyHouse queries free community-run services (`adsb.lol`, `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It shares one poller across all open tabs, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). Please **do not** run it as a high-traffic public multi-user website against free community feeds — or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
 
 ---
 

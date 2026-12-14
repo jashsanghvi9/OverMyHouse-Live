@@ -14,12 +14,17 @@ const FRAME_MS = 33;
 let view = ['map', 'sky', 'fpv'].includes(qs.get('view')) ? qs.get('view') : (kiosk ? 'sky' : 'map');
 let rotOverride = qs.has('rot') ? Number(qs.get('rot')) || 0 : null;
 let rotServer = 0, lastState = null, recvAt = performance.now();
-let detailHex = null, selectedHex = null, selectedTrack = null, selectedTrackAt = 0, routeFitted = false;
+let detailHex = null, detailAirport = null, selectedHex = null, selectedTrack = null, selectedTrackAt = 0, routeFitted = false;
 let activeFilter = 'all';
-let radarLayer = null, radarOn = localStorage.getItem('radarOn') === '1', radarRefreshTimer = 0;
+let radarLayer = null, radarOn = localStorage.getItem('radarOn') === '1', radarRefreshTimer = 0, radarReqId = 0;
+let radarProvider = localStorage.getItem('radarProvider') === 'rainviewer' ? 'rainviewer'
+  : localStorage.getItem('radarProvider') === 'nexrad' ? 'nexrad' : 'nexrad';
+let radarProviderFromUser = Boolean(localStorage.getItem('radarProvider'));
 
 const $ = (id) => document.getElementById(id);
 const MI_M = 1609.344;
+let units = SkyMath.normUnits(qs.get('units') || localStorage.getItem('units') || 'imperial');
+let unitsFromUser = Boolean(qs.get('units') || localStorage.getItem('units'));
 let radiusMi = Number(qs.get('r')) || Number(localStorage.getItem('radius')) || 25;
 $('radius').value = String(radiusMi);
 
@@ -55,7 +60,7 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> · adsb.lol / adsbdb · aviationweather.gov',
 }).addTo(map);
 
-let home = null, ringLayer = null, fullPathLayer = null, dfwFlowLayer = null, dfwFlowSig = '', metaCache = null, built = false;
+let home = null, ringLayer = null, fullPathLayer = null, dfwFlowLayer = null, dfwFlowSig = '', satLayer = null, satCatalog = [], metaCache = null, built = false;
 const markers = new Map(), trails = new Map(), vectors = new Map();
 const hubInfo = () => (lastState && lastState.hub) || (metaCache && metaCache.hub) || null;
 const hubCode = () => (hubInfo() && hubInfo().code) || '';
@@ -64,25 +69,25 @@ function drawRangeRings() {
   if (!home) return;
   if (ringLayer) { map.removeLayer(ringLayer); ringLayer = null; }
   ringLayer = L.layerGroup().addTo(map);
-  const steps = [5, 10, 15, 25, 40].filter((r) => r < radiusMi - 3);
-  for (const r of steps) {
+  const rings = SkyMath.rangeRingSteps(radiusMi, units);
+  for (const r of rings.inner) {
     L.circle([home.lat, home.lon], {
-      radius: r * MI_M, color: '#7fb2ff', weight: 1, opacity: 0.2,
+      radius: r.meters, color: '#7fb2ff', weight: 1, opacity: 0.2,
       fill: false, dashArray: '3 7', interactive: false,
     }).addTo(ringLayer);
-    const north = SkyMath.advance(home.lat, home.lon, 0, r * MI_M);
+    const north = SkyMath.advance(home.lat, home.lon, 0, r.meters);
     L.marker([north.lat, north.lon], {
-      icon: L.divIcon({ className: '', html: `<div class="ring-lbl">${r} mi</div>`, iconAnchor: [16, 14] }),
+      icon: L.divIcon({ className: '', html: `<div class="ring-lbl">${r.label}</div>`, iconAnchor: [16, 14] }),
       interactive: false, keyboard: false,
     }).addTo(ringLayer);
   }
   L.circle([home.lat, home.lon], {
-    radius: radiusMi * MI_M, color: '#4dffb0', weight: 1.2, opacity: 0.52,
+    radius: rings.outer.meters, color: '#4dffb0', weight: 1.2, opacity: 0.52,
     fill: false, dashArray: '6 8', interactive: false,
   }).addTo(ringLayer);
-  const outer = SkyMath.advance(home.lat, home.lon, 0, radiusMi * MI_M);
+  const outer = SkyMath.advance(home.lat, home.lon, 0, rings.outer.meters);
   L.marker([outer.lat, outer.lon], {
-    icon: L.divIcon({ className: '', html: `<div class="ring-lbl" style="color:rgba(77,255,176,.7)">${radiusMi} mi</div>`, iconAnchor: [18, 14] }),
+    icon: L.divIcon({ className: '', html: `<div class="ring-lbl" style="color:rgba(77,255,176,.7)">${rings.outer.label}</div>`, iconAnchor: [18, 14] }),
     interactive: false, keyboard: false,
   }).addTo(ringLayer);
 }
@@ -199,7 +204,7 @@ function iconFor(a, label) {
   const ownStr = (a.biz || a.mil || a.ga || kind === 'ga' || kind === 'heli' || !rteStr) ? ownerShort(a) : '';
   const bits = [rteStr, !ownStr && a.ga ? [a.reg, a.type].filter(Boolean).join(' · ') : '', hintText(a.hint)].filter(Boolean);
   const hc = hubCode();
-  const sub = a.ground ? 'ground' : `${vArrow(a)}${fmt(a.alt)} ft · ${fmt(a.gs)} kt${a.watched && a.eta_min != null ? ` · ~${a.eta_min} min${hc ? ` to ${hc}` : ''}` : ''}`;
+  const sub = a.ground ? 'ground' : `${vArrow(a)}${SkyMath.fmtAlt(a.alt, units)} · ${SkyMath.fmtSpeed(a.gs, units)}${a.watched && a.eta_min != null ? ` · ~${a.eta_min} min${hc ? ` to ${hc}` : ''}` : ''}`;
   const ownLine = ownStr ? `<small class="own-lbl">${esc(ownStr)}</small>` : '';
   const mid = bits.length ? `<small class="rte">${esc(bits.join(' · '))}</small>` : '';
   const ring = (a.watched || a.emergency) ? '<div class="ring"></div>' : '';
@@ -292,19 +297,88 @@ function nexradUrl() {
   return `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png?t=${bucket}`;
 }
 
+function updateRadarLegend(activeProvider, frameTime) {
+  const bar = $('wx-bar');
+  const src = $('wx-src');
+  const key = $('wx-key');
+  const isRv = activeProvider === 'rainviewer';
+  if (bar) bar.classList.toggle('rv', isRv);
+  if (src) src.textContent = isRv ? 'Global' : 'Rain';
+  if (key) {
+    const ago = frameTime ? ` · ${relAgo(frameTime)}` : '';
+    key.title = isRv
+      ? `Global precipitation radar (RainViewer${ago})`
+      : 'Live NWS NEXRAD precipitation intensity (US)';
+  }
+}
+
+function mountRadarLayer(url, opts) {
+  if (radarLayer) { map.removeLayer(radarLayer); radarLayer = null; }
+  if (!radarOn) return;
+  radarLayer = L.tileLayer(url, opts).addTo(map);
+}
+
+async function refreshRadarLayer() {
+  if (!radarOn) return;
+  const reqId = ++radarReqId;
+  if (radarProvider === 'rainviewer') {
+    try {
+      const r = await fetch('/api/radar', { cache: 'no-store' });
+      const d = r.ok ? await r.json() : null;
+      if (reqId !== radarReqId || !radarOn) return;
+      if (d && d.ok && d.tile_url) {
+        const opts = {
+          tileSize: 256, maxNativeZoom: d.max_native_zoom || 7, maxZoom: 14,
+          opacity: 0.56, zIndex: 250, className: 'wx-tiles wx-rv',
+          attribution: 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>',
+        };
+        if (radarLayer && radarLayer._provider === 'rainviewer') {
+          radarLayer.setUrl(d.tile_url);
+        } else {
+          mountRadarLayer(d.tile_url, opts);
+          if (radarLayer) radarLayer._provider = 'rainviewer';
+        }
+        updateRadarLegend('rainviewer', d.time);
+        return;
+      }
+    } catch (_) {}
+    if (reqId !== radarReqId || !radarOn) return;
+  }
+  // Default / US NEXRAD (also used as fallback if RainViewer index is temporarily unreachable)
+  const url = nexradUrl();
+  if (radarLayer && radarLayer._provider === 'nexrad') {
+    radarLayer.setUrl(url);
+  } else {
+    mountRadarLayer(url, {
+      maxZoom: 14, opacity: 0.54, zIndex: 250, className: 'wx-tiles',
+      attribution: 'NEXRAD: NWS / IEM',
+    });
+    if (radarLayer) radarLayer._provider = 'nexrad';
+  }
+  updateRadarLegend('nexrad', null);
+}
+
+function setRadarProvider(p, save) {
+  radarProvider = p === 'rainviewer' ? 'rainviewer' : 'nexrad';
+  if (save) {
+    radarProviderFromUser = true;
+    localStorage.setItem('radarProvider', radarProvider);
+  }
+  $('rx-rv').setAttribute('aria-pressed', String(radarProvider === 'rainviewer'));
+  $('rx-nx').setAttribute('aria-pressed', String(radarProvider === 'nexrad'));
+  updateRadarLegend(radarProvider, null);
+  if (radarOn) refreshRadarLayer();
+}
+
 function setRadar(on, save) {
   radarOn = Boolean(on);
+  radarReqId++;
   clearInterval(radarRefreshTimer);
   radarRefreshTimer = 0;
   if (radarLayer) { map.removeLayer(radarLayer); radarLayer = null; }
   if (radarOn) {
-    radarLayer = L.tileLayer(nexradUrl(), {
-      maxZoom: 14, opacity: 0.54, zIndex: 250, className: 'wx-tiles',
-      attribution: 'NEXRAD: NWS / IEM',
-    }).addTo(map);
-    radarRefreshTimer = setInterval(() => {
-      if (radarLayer) radarLayer.setUrl(nexradUrl());
-    }, 300000);
+    refreshRadarLayer();
+    radarRefreshTimer = setInterval(refreshRadarLayer, 300000);
   }
   $('toggle-radar').setAttribute('aria-pressed', String(radarOn));
   $('wx-key').hidden = !radarOn || view !== 'map';
@@ -328,7 +402,7 @@ function render(d) {
     seen.add(a.hex);
     const ll = glide(a, now);
     let m = markers.get(a.hex);
-    const key = `${a.track}|${a.alt}|${a.gs}|${a.vrate != null ? Math.sign(Math.abs(a.vrate) >= 250 ? a.vrate : 0) : 0}|${a.landing_dfw}|${a.watched}|${a.emergency}|${a.squawk}|${a.kind}|${a.mil}|${a.biz}|${a.eta_min}|${labelByHex.get(a.hex)}|${routeShort(a.route)}|${ownerShort(a)}|${hintText(a.hint)}|${a.reg}|${a.type}`;
+    const key = `${a.track}|${a.alt}|${a.gs}|${a.vrate != null ? Math.sign(Math.abs(a.vrate) >= 250 ? a.vrate : 0) : 0}|${a.landing_dfw}|${a.watched}|${a.emergency}|${a.squawk}|${a.kind}|${a.mil}|${a.biz}|${a.eta_min}|${labelByHex.get(a.hex)}|${routeShort(a.route)}|${ownerShort(a)}|${hintText(a.hint)}|${a.reg}|${a.type}|${units}`;
     const z = a.emergency ? 1500 : isSel ? 1200 : a.watched ? 1000 : a.landing_dfw ? 500 : 0;
     if (!m) {
       m = L.marker(ll, { icon: iconFor(a, labelByHex.get(a.hex)), interactive: true, keyboard: false, zIndexOffset: z }).addTo(map);
@@ -374,7 +448,7 @@ function render(d) {
   for (const [hx, mk] of markers) mk._a = acByHex.get(hx);
   followWatched(d);
   const hc = hubCode();
-  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${landing && hc ? `<span class="hud-pill amber"><b>${landing}</b> ${esc(hc)} approach</span>` : ''}<span class="hud-pill">${radiusMi} mi</span>`;
+  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${landing && hc ? `<span class="hud-pill amber"><b>${landing}</b> ${esc(hc)} approach</span>` : ''}<span class="hud-pill">${SkyMath.fmtDist(radiusMi, units, { round: true })}</span>`;
   const sumEl = $('summary');
   if (sumEl._html !== sumHtml) { sumEl.innerHTML = sumHtml; sumEl._html = sumHtml; }
   const f = $('feed');
@@ -387,6 +461,7 @@ function render(d) {
   renderDrive(d.drive);
   drawNearby(d);
   drawDfwFlow(d.dfw_flow, d.airports, d.hub);
+  renderSatellitesOnMap();
   declutterMapLabels();
   Sky.setRadius(radiusMi);
   Fpv.setRadius(radiusMi);
@@ -454,11 +529,11 @@ function renderRecent(list, radMi) {
   const badge = $('recent-count');
   badge.textContent = String(list.length);
   badge.hidden = list.length === 0;
-  if (radMi) $('recent-sub').textContent = `Within ${radMi} mi · last 30 min`;
+  if (radMi) $('recent-sub').textContent = `Within ${SkyMath.fmtDist(radMi, units)} · last 30 min`;
   if ($('recent').hidden) return;
   const root = $('recent-list');
   if (!list.length) {
-    const empty = `<p class="rec-empty">No aircraft within ${radMi || 3.5} mi in the last 30 min.</p>`;
+    const empty = `<p class="rec-empty">No aircraft within ${SkyMath.fmtDist(radMi || 3.5, units)} in the last 30 min.</p>`;
     if (root._html !== empty) { root.innerHTML = empty; root._html = empty; }
     return;
   }
@@ -468,7 +543,7 @@ function renderRecent(list, radMi) {
     const desc = AircraftNames.describe(p);
     const meta = [desc.airline || ownerShort(p), routeShort(p.route), desc.model || p.type || (p.ga ? p.reg : '')].filter(Boolean).join(' · ');
     const pill = p.active ? '<span class="rec-pill">Now</span>' : (p.live ? '<span class="rec-pill live">In area</span>' : '');
-    const sub = `${p.min_d_mi} mi · ${p.max_el_deg}° up · ${vArrow(p)}${fmt(p.alt)} ft${p.gs != null ? ` · ${fmt(p.gs)} kt` : ''}`;
+    const sub = `${SkyMath.fmtDist(p.min_d_mi, units)} · ${p.max_el_deg}° up · ${vArrow(p)}${SkyMath.fmtAlt(p.alt, units)}${p.gs != null ? ` · ${SkyMath.fmtSpeed(p.gs, units)}` : ''}`;
     const age = p.active ? 'now' : relAgo(p.closest_at);
     return `<button type="button" class="${cls}" role="listitem" data-rec-idx="${idx}"><span class="rec-ic" style="transform:rotate(${p.track || 0}deg)">${AircraftIcons.svg(p)}</span><span class="rec-main"><span class="rec-top"><span class="rec-call">${call}</span>${pill}${meta ? `<span class="rec-meta">${esc(meta)}</span>` : ''}</span><span class="rec-sub">${sub}</span></span><span class="rec-age">${age}</span></button>`;
   }).join('');
@@ -512,7 +587,7 @@ function renderFlightDetail(a) {
   if (a.ground) {
     vrSub = 'on ground';
   } else if (vr != null && Math.abs(vr) >= 150) {
-    vrSub = vr > 0 ? `▲ +${fmt(vr)} fpm` : `▼ ${fmt(vr)} fpm`;
+    vrSub = SkyMath.fmtVRate(vr, units);
     vrCls = vr > 0 ? 'climb' : 'descend';
   } else if (vr != null) {
     vrSub = 'level';
@@ -524,16 +599,16 @@ function renderFlightDetail(a) {
     : '';
 
   const tiles = `<div class="dlg-tiles">
-    <div class="dlg-tile"><span>Altitude</span><b>${a.ground ? 'GND' : (a.alt != null ? `${fmt(a.alt)} ft` : '—')}</b><small class="${vrCls}">${vrSub || '&nbsp;'}</small></div>
-    <div class="dlg-tile"><span>Speed</span><b>${a.gs != null ? `${fmt(a.gs)} kt` : '—'}</b><small>${a.gs != null ? `${Math.round(a.gs * 1.15078)} mph` : '&nbsp;'}</small></div>
+    <div class="dlg-tile"><span>Altitude</span><b>${a.ground ? 'GND' : SkyMath.fmtAlt(a.alt, units)}</b><small class="${vrCls}">${vrSub || '&nbsp;'}</small></div>
+    <div class="dlg-tile"><span>Speed</span><b>${SkyMath.fmtSpeed(a.gs, units)}</b><small>${a.gs != null ? SkyMath.fmtSpeedSecondary(a.gs, units) : '&nbsp;'}</small></div>
     <div class="dlg-tile"><span>Heading</span><b>${a.track != null ? `${a.track}°<span class="hdg-arrow" style="transform:rotate(${a.track}deg)">▲</span>` : '—'}</b><small>${a.track != null ? compassOct(a.track) : '&nbsp;'}</small></div>
-    <div class="dlg-tile"><span>Home</span><b>${a.d_home != null ? `${a.d_home} mi` : '—'}</b><small>${a.max_el_deg != null ? `${a.max_el_deg}° peak` : 'distance'}</small></div>
+    <div class="dlg-tile"><span>Home</span><b>${SkyMath.fmtDist(a.d_home, units)}</b><small>${a.max_el_deg != null ? `${a.max_el_deg}° peak` : 'distance'}</small></div>
   </div>`;
 
   const hc = hubCode();
   const phaseLbl = a.dfw_phase && a.dfw_phase !== 'inbound' ? ` · ${a.dfw_phase}` : '';
   const dfwVal = hc && a.d_dfw != null
-    ? `${a.d_dfw} mi${a.eta_min != null ? ` · ~${a.eta_min} min ETA` : (a.toward_dfw ? ' · inbound' : '')}${phaseLbl}`
+    ? `${SkyMath.fmtDist(a.d_dfw, units)}${a.eta_min != null ? ` · ~${a.eta_min} min ETA` : (a.toward_dfw ? ' · inbound' : '')}${phaseLbl}`
     : '';
   const sqVal = a.squawk
     ? `${esc(a.squawk)}${a.emergency ? ` (${esc(a.emergency.toUpperCase())})` : ''}`
@@ -758,6 +833,7 @@ map.on('click', () => { if (selectedHex && !$('detail').open) clearSelection(); 
 function openDetail(a) {
   if (!a) return;
   detailHex = a._historical ? null : (a.hex || null);
+  detailAirport = null;
   if (a.hex) selectFlight(a.hex);
   renderFlightDetail(a);
   if (!$('detail').open) $('detail').showModal();
@@ -765,18 +841,19 @@ function openDetail(a) {
 
 function openAirport(a) {
   detailHex = null;
+  detailAirport = a;
   $('detail-title').textContent = `${a.code} · ${a.name}`;
   const subEl = $('detail-sub');
   subEl.textContent = a.city || '';
   subEl.hidden = !a.city;
   const w = a.weather || {};
   $('detail-body').innerHTML = `<dl>
-    ${row('Location', [a.city, a.d_home != null ? `${a.d_home} mi from home` : ''].filter(Boolean).join(' · '))}
-    ${row('Elevation', a.elev_ft != null ? `${fmt(a.elev_ft)} ft` : '')}
+    ${row('Location', [a.city, a.d_home != null ? `${SkyMath.fmtDist(a.d_home, units)} from home` : ''].filter(Boolean).join(' · '))}
+    ${row('Elevation', a.elev_ft != null ? SkyMath.fmtAlt(a.elev_ft, units) : '')}
     ${row('Weather', w.brief || w.note || 'No live report')}
     ${row('Wind', w.wind)}
     ${row('Visibility', w.vis)}
-    ${row('Temperature', w.temp_f != null ? `${w.temp_f}°F` : '')}
+    ${row('Temperature', w.temp_f != null ? SkyMath.fmtTemp(w.temp_f, units) : '')}
     ${w.raw ? row('METAR', esc(w.raw)) : ''}
     ${w.note ? row('Note', esc(w.note)) : ''}
   </dl>`;
@@ -786,6 +863,7 @@ function openAirport(a) {
 
 function closeDetail() {
   detailHex = null;
+  detailAirport = null;
   if ($('detail').open) $('detail').close();
 }
 $('detail-close').addEventListener('click', closeDetail);
@@ -900,11 +978,11 @@ function renderCards(list, dr, acByHex) {
     if (airborne) {
       const vr = w.vrate;
       const altCls = vr != null && vr >= 200 ? 'climb' : vr != null && vr <= -200 ? 'descend' : '';
-      const altTxt = w.alt != null ? `${vArrow(w)}${fmt(w.alt)} ft` : '—';
-      const spdTxt = w.gs != null ? `${fmt(w.gs)} kt` : '—';
-      const distTxt = w.d_home != null ? `${w.d_home} mi` : '—';
+      const altTxt = w.alt != null ? `${vArrow(w)}${SkyMath.fmtAlt(w.alt, units)}` : '—';
+      const spdTxt = SkyMath.fmtSpeed(w.gs, units);
+      const distTxt = SkyMath.fmtDist(w.d_home, units);
       const fourthK = hc && (w.status === 'landing' || w.status === 'inbound') && live && live.d_dfw != null ? hc : 'HDG';
-      const fourthV = fourthK === hc && hc ? `${live.d_dfw} mi` : (live && live.track != null ? `${live.track}°` : '—');
+      const fourthV = fourthK === hc && hc ? SkyMath.fmtDist(live.d_dfw, units) : (live && live.track != null ? `${live.track}°` : '—');
       telemetry = `<div class="card-grid"><div class="cg-cell"><span class="cg-k">Alt</span><span class="cg-v ${altCls}">${altTxt}</span></div><div class="cg-cell"><span class="cg-k">Speed</span><span class="cg-v">${spdTxt}</span></div><div class="cg-cell"><span class="cg-k">Home</span><span class="cg-v">${distTxt}</span></div><div class="cg-cell"><span class="cg-k">${fourthK}</span><span class="cg-v">${fourthV}</span></div></div>`;
       if ((w.status === 'landing' || w.status === 'inbound') && live && live.d_dfw != null) {
         const pct = Math.max(8, Math.min(98, Math.round((1 - Math.min(live.d_dfw, 60) / 60) * 100)));
@@ -1006,8 +1084,36 @@ function updateKioskLink() {
   const p = new URLSearchParams({ kiosk: '1', view });
   if (flip) p.set('flip', flip);
   if (rotOverride != null) p.set('rot', rotOverride);
+  if (units === 'metric') p.set('units', 'metric');
   p.set('r', radiusMi);
   $('kiosk-link').href = '?' + p;
+}
+
+function setUnits(u, save) {
+  units = SkyMath.normUnits(u);
+  if (save) {
+    unitsFromUser = true;
+    localStorage.setItem('units', units);
+  }
+  const metric = units === 'metric';
+  $('u-imp').setAttribute('aria-pressed', String(!metric));
+  $('u-met').setAttribute('aria-pressed', String(metric));
+  $('radius-unit').textContent = metric ? 'km' : 'mi';
+  for (const opt of $('radius').options) {
+    const mi = Number(opt.value);
+    opt.textContent = metric ? String(Math.round(mi * SkyMath.MI_TO_KM)) : String(mi);
+  }
+  $('alt-key-max').textContent = metric ? '12 km' : '40k ft';
+  $('alt-key').title = metric ? 'Trail altitude scale: surface to 12,000 m' : 'Trail altitude scale: surface to 40,000 ft';
+  Sky.setUnits(units);
+  Fpv.setUnits(units);
+  drawRangeRings();
+  updateKioskLink();
+  if (lastState) {
+    render(lastState);
+    if (skyGuideOpen && !kiosk && (view === 'sky' || view === 'fpv')) renderSkyGuide(true);
+    if (detailAirport && $('detail').open) openAirport(detailAirport);
+  }
 }
 
 // glide planes between server updates (dead-reckoning), ~30 fps
@@ -1034,6 +1140,8 @@ function applyState(raw) {
   document.body.classList.toggle('read-only', Boolean(d.read_only));
   if (!built && d.home && d.airports) {
     buildStatic(d);
+    if (!unitsFromUser && d.units) setUnits(d.units, false);
+    if (!radarProviderFromUser && d.radar_default) setRadarProvider(d.radar_default, false);
     if (!qs.get('r') && !localStorage.getItem('radius')) {
       radiusMi = d.default_radius_mi;
       $('radius').value = String(radiusMi);
@@ -1151,6 +1259,16 @@ updateKioskLink();
 $('v-sky').addEventListener('click', () => setView('sky', true));
 $('v-fpv').addEventListener('click', () => setView('fpv', true));
 $('v-map').addEventListener('click', () => setView('map', true));
+
+for (const [id, v] of [['u-imp', 'imperial'], ['u-met', 'metric']]) {
+  $(id).addEventListener('click', () => setUnits(v, true));
+}
+setUnits(units, false);
+
+for (const [id, v] of [['rx-rv', 'rainviewer'], ['rx-nx', 'nexrad']]) {
+  $(id).addEventListener('click', () => setRadarProvider(v, true));
+}
+setRadarProvider(radarProvider, false);
 
 for (const [id, v] of [['t-tolls', 'tolls'], ['t-no', 'no_tolls']]) {
   $(id).addEventListener('click', () => api('POST', '/api/settings', { toll_pref: v }).then(() => {
@@ -1311,16 +1429,69 @@ const savedSkyGuide = localStorage.getItem('skyGuideOpen');
 let skyGuideOpen = savedSkyGuide != null ? savedSkyGuide === '1' : innerWidth > 900;
 let lastSkyGuideRender = 0;
 
+const satGlyphSvg = (col) => `<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-24 12 12)" stroke="${col}" fill="${col}"><line x1="2" y1="12" x2="22" y2="12" stroke-width="1.8"/><rect x="2.5" y="7.5" width="4" height="9" rx="1"/><rect x="17.5" y="7.5" width="4" height="9" rx="1"/><circle cx="12" cy="12" r="2.7"/></g></svg>`;
+
+function renderSatellitesOnMap() {
+  if (!home || typeof SkySats === 'undefined' || qs.get('stars') === '0') return;
+  if (satLayer) { map.removeLayer(satLayer); satLayer = null; }
+  if (!satCatalog.length) return;
+  const nowMs = skyNowDate().getTime();
+  const obsE = SkySats.observerECEF(home.lat, home.lon, home.elev_m || 200);
+  const metric = units === 'metric';
+  let group = null;
+  for (const sat of satCatalog) {
+    const p = SkySats.propagateAt(sat, nowMs, obsE);
+    if (!p || !p.aboveHorizon) continue;
+    if (!group) group = L.layerGroup().addTo(map);
+    const track = SkySats.groundTrack(sat, nowMs, home.lat, home.lon, home.elev_m || 200);
+    if (track.length >= 2) {
+      L.polyline(track, {
+        color: p.color, weight: 2, opacity: p.sunlit ? 0.65 : 0.35,
+        dashArray: '6 7', interactive: false,
+      }).addTo(group);
+    }
+    const altTxt = metric ? `${Math.round(p.altKm)} km` : `${Math.round(p.altKm / 1.609344)} mi`;
+    const spdTxt = metric ? `${Math.round(p.speedKms * 3600).toLocaleString('en-US')} km/h` : `${Math.round(p.speedKms * 2236.936).toLocaleString('en-US')} mph`;
+    const html = `<div class="sat-mk">${satGlyphSvg(p.color)}<div class="sat-lbl">${esc(p.name)} · ${Math.round(p.el)}° up<small>${altTxt} · ${spdTxt}</small></div></div>`;
+    L.marker([p.lat, p.lon], {
+      icon: L.divIcon({ className: '', html, iconSize: [22, 22], iconAnchor: [11, 11] }),
+      interactive: false, keyboard: false, zIndexOffset: 900,
+    }).addTo(group);
+  }
+  satLayer = group;
+}
+
+async function fetchSatellites() {
+  if (qs.get('stars') === '0' || typeof SkySats === 'undefined') return;
+  try {
+    const r = await fetch('/api/satellites', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d && Array.isArray(d.satellites)) {
+      satCatalog = d.satellites;
+      Sky.setSatellites(satCatalog);
+      Fpv.setSatellites(satCatalog);
+      renderSatellitesOnMap();
+      if (skyGuideOpen && !kiosk && (view === 'sky' || view === 'fpv')) renderSkyGuide(true);
+    }
+  } catch (_) {}
+}
+
 function renderSkyGuide(force) {
   if (typeof SkyAstro === 'undefined' || !home) return;
   const now = performance.now();
   if (!force && now - lastSkyGuideRender < 30000) return;
   lastSkyGuideRender = now;
-  const snap = SkyAstro.skySnapshot(home.lat, home.lon, skyNowDate());
+  const dNow = skyNowDate();
+  const snap = SkyAstro.skySnapshot(home.lat, home.lon, dNow);
   const bull = SkyAstro.buildBulletin(snap);
+  const satItems = (typeof SkySats !== 'undefined' && satCatalog.length && qs.get('stars') !== '0')
+    ? SkySats.buildPassItems(satCatalog, home.lat, home.lon, home.elev_m || 200, dNow, units)
+    : [];
+  const allItems = [...satItems, ...bull.items];
   $('sky-guide-sub').textContent = bull.headline;
   const root = $('sky-guide-list');
-  const html = bull.items.map((it) => {
+  const html = allItems.map((it) => {
     const aimTag = it.aimable ? `<span class="sg-aim">${view === 'fpv' ? 'Aim ↗' : 'Spot ↗'}</span>` : '';
     const attrs = it.aimable ? ` data-az="${it.az.toFixed(2)}" data-el="${it.el.toFixed(2)}" data-title="${esc(it.title)}"` : '';
     const tag = it.aimable ? 'button' : 'div';
@@ -1368,5 +1539,6 @@ Sky.setRadius(radiusMi);
 Fpv.setRadius(radiusMi);
 requestAnimationFrame(frame);
 syncWakeLock();
-fetchMeta().then(() => { poll(); startStream(); });
+fetchMeta().then(() => { poll(); startStream(); fetchSatellites(); });
 setInterval(fetchMeta, 180000);
+setInterval(fetchSatellites, 21600000);
