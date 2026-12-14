@@ -1,0 +1,24 @@
+# Dependabot configuration for OverMyHouse (OverMyHouse-Live).
+# Note: OverMyHouse intentionally uses Python stdlib only (no requirements.txt / pyproject.toml)
+# and zero-build static frontend assets (no package.json), so pip/npm ecosystems are omitted.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(ci)"
+    labels:
+      - "dependencies"
+      - "ci"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(docker)"
+    labels:
+      - "dependencies"
+      - "docker"

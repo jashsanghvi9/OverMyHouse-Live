@@ -1,0 +1,34 @@
+OverMyHouse (OverMyHouse-Live) — Third-Party Software & Data Notices
+====================================================================
+
+This project is licensed under the MIT License (see LICENSE). It bundles the
+following open-source assets under their respective permissive licenses:
+
+1. Leaflet (static/vendor/leaflet.js, static/vendor/leaflet.css)
+   License: BSD 2-Clause "Simplified" License
+   Copyright (c) 2010-2024, Vladimir Agafonkin
+   https://leafletjs.com
+
+2. IBM Plex Mono (static/vendor/fonts/plex-*.woff2)
+   License: SIL Open Font License 1.1 (OFL-1.1)
+   Copyright (c) 2017 IBM Corp.
+   https://github.com/IBM/plex
+
+3. Big Shoulders Display (static/vendor/fonts/bsd.woff2)
+   License: SIL Open Font License 1.1 (OFL-1.1)
+   Copyright (c) 2019 The Big Shoulders Project Authors
+   https://github.com/xotypeco/big_shoulders
+
+Live Data Sources & Attributions
+--------------------------------
+When self-hosted, OverMyHouse fetches public aviation, weather, and map
+data on behalf of your home instance. Please respect their usage guidelines and
+run this dashboard for personal/home use rather than high-traffic public sites:
+
+- Map tiles: OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright
+- ADS-B aircraft positions: adsb.lol, adsb.fi, airplanes.live (or your own local SDR feed)
+- Flight routes & aircraft registrations: adsb.lol routeset, adsbdb.com, VRS standing data, hexdb.io
+- Airport & runway reference data: OurAirports (Public Domain) — https://ourairports.com
+- Aviation weather (METAR): NOAA / FAA Aviation Weather Center — https://aviationweather.gov
+- Live US weather radar tiles: Iowa Environmental Mesonet (NWS NEXRAD) — https://mesonet.agron.iastate.edu
+- Optional drive-time routing: TomTom Routing API, OSRM, or your own Home Assistant sensors

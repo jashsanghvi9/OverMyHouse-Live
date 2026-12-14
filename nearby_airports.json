@@ -1,0 +1,70 @@
+{
+  "source": "OurAirports airports.csv and runways.csv (FAA-derived sample for NYC demo)",
+  "retrieved": "2026-12-13",
+  "source_urls": [
+    "https://davidmegginson.github.io/ourairports-data/airports.csv",
+    "https://davidmegginson.github.io/ourairports-data/runways.csv"
+  ],
+  "airports": [
+    {
+      "code": "LGA",
+      "ident": "KLGA",
+      "icao": "KLGA",
+      "name": "LaGuardia Airport",
+      "city": "New York",
+      "lat": 40.7772,
+      "lon": -73.8726,
+      "elev_ft": 21,
+      "metar": "KLGA",
+      "runways": [
+        { "ident": "04/22", "le": [40.7689, -73.8825], "he": [40.7844, -73.8673] },
+        { "ident": "13/31", "le": [40.7819, -73.8861], "he": [40.7720, -73.8617] }
+      ]
+    },
+    {
+      "code": "TEB",
+      "ident": "KTEB",
+      "icao": "KTEB",
+      "name": "Teterboro Airport",
+      "city": "Teterboro",
+      "lat": 40.8501,
+      "lon": -74.0608,
+      "elev_ft": 9,
+      "metar": "KTEB",
+      "runways": [
+        { "ident": "01/19", "le": [40.8405, -74.0609], "he": [40.8597, -74.0609] },
+        { "ident": "06/24", "le": [40.8453, -74.0686], "he": [40.8549, -74.0510] }
+      ]
+    },
+    {
+      "code": "EWR",
+      "ident": "KEWR",
+      "icao": "KEWR",
+      "name": "Newark Liberty International Airport",
+      "city": "Newark",
+      "lat": 40.6925,
+      "lon": -74.1687,
+      "elev_ft": 18,
+      "metar": "KEWR",
+      "runways": [
+        { "ident": "04L/22R", "le": [40.6788, -74.1795], "he": [40.7064, -74.1636] },
+        { "ident": "04R/22L", "le": [40.6774, -74.1763], "he": [40.7031, -74.1615] }
+      ]
+    },
+    {
+      "code": "FRG",
+      "ident": "KFRG",
+      "icao": "KFRG",
+      "name": "Republic Airport",
+      "city": "Farmingdale",
+      "lat": 40.7288,
+      "lon": -73.4134,
+      "elev_ft": 82,
+      "metar": "KFRG",
+      "runways": [
+        { "ident": "14/32", "le": [40.7358, -73.4216], "he": [40.7219, -73.4060] },
+        { "ident": "01/19", "le": [40.7216, -73.4133], "he": [40.7366, -73.4133] }
+      ]
+    }
+  ]
+}

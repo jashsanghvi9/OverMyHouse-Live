@@ -1,0 +1,21 @@
+services:
+  overmyhouse:
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.0.2
+    # Uncomment `build: .` (and comment `image:`) to build locally instead:
+    # build: .
+    container_name: overmyhouse
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8795}:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 100m
