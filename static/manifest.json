@@ -1,6 +1,6 @@
 {
-  "name": "SkyDome — Flight Radar, Weather & Sky Observatory",
-  "short_name": "SkyDome",
+  "name": "OverMyHouse — Flight Radar, Weather & Sky Observatory",
+  "short_name": "OverMyHouse",
   "description": "Live dark radar map, sky dome, 3D backyard viewer, weather radar, and real-time sky observatory.",
   "start_url": "/",
   "display": "standalone",

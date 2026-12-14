@@ -350,10 +350,10 @@ class DriveSourceTests(unittest.TestCase):
             same_origin = S.H.same_origin
             def __init__(self, headers):
                 self.headers = headers
-        ok = FakeHandler({"Host": "skydome.example.net:8795", "Origin": "https://skydome.example.net:8795"})
+        ok = FakeHandler({"Host": "overmyhouse.example.net:8795", "Origin": "https://overmyhouse.example.net:8795"})
         self.assertTrue(ok.same_origin())
-        self.assertFalse(FakeHandler({"Host": "skydome.example.net:8795", "Origin": "https://evil.example"}).same_origin())
-        self.assertFalse(FakeHandler({"Host": "skydome.example.net:8795"}).same_origin())
+        self.assertFalse(FakeHandler({"Host": "overmyhouse.example.net:8795", "Origin": "https://evil.example"}).same_origin())
+        self.assertFalse(FakeHandler({"Host": "overmyhouse.example.net:8795"}).same_origin())
         self.assertTrue(FakeHandler({"Host": "127.0.0.1:8795", "Referer": "http://127.0.0.1:8795/?kiosk=1"}).same_origin())
 
 

@@ -1,5 +1,5 @@
-SkyDome (skydome-live) — Third-Party Software & Data Notices
-=============================================================
+OverMyHouse (OverMyHouse-Live) — Third-Party Software & Data Notices
+====================================================================
 
 This project is licensed under the MIT License (see LICENSE). It bundles the
 following open-source assets under their respective permissive licenses:
@@ -21,7 +21,7 @@ following open-source assets under their respective permissive licenses:
 
 Live Data Sources & Attributions
 --------------------------------
-When self-hosted, SkyDome fetches public aviation, weather, and map
+When self-hosted, OverMyHouse fetches public aviation, weather, and map
 data on behalf of your home instance. Please respect their usage guidelines and
 run this dashboard for personal/home use rather than high-traffic public sites:
 

@@ -1,9 +1,9 @@
 services:
-  skydome:
-    image: ghcr.io/jashsanghvi9/skydome-live:1.0.2
+  overmyhouse:
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.0.0
     # Uncomment `build: .` (and comment `image:`) to build locally instead:
     # build: .
-    container_name: skydome
+    container_name: overmyhouse
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-8795}:8080"

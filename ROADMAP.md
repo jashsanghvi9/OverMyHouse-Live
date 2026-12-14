@@ -1,6 +1,6 @@
-# 🗺️ SkyDome (`skydome-live`) Roadmap
+# 🗺️ OverMyHouse (`OverMyHouse-Live`) Roadmap
 
-This roadmap tracks upcoming security, usability, and observatory features for SkyDome. Ideas and contributions are welcome via [GitHub Issues](https://github.com/jashsanghvi9/skydome-live/issues).
+This roadmap tracks upcoming security, usability, and observatory features for OverMyHouse. Ideas and contributions are welcome via [GitHub Issues](https://github.com/jashsanghvi9/OverMyHouse-Live/issues).
 
 ---
 
@@ -13,12 +13,12 @@ This roadmap tracks upcoming security, usability, and observatory features for S
 
 ---
 
-## 🔒 Phase 1 — Supply-Chain & Repo Hardening *(Current)*
-- [ ] `SECURITY.md` responsible disclosure & container threat model
-- [ ] Dependabot weekly updates (`Dockerfile` base image & GitHub Actions)
-- [ ] GitHub Issue Templates (Bug Report & Feature Request)
-- [ ] SHA-pinned GitHub Actions with **SPDX SBOM** (`actions/attest-sbom`) & **SLSA build provenance** (`actions/attest-build-provenance`) Sigstore attestations
-- [ ] Automated GitHub Releases on `v*` tags
+## ✅ Phase 1 — Supply-Chain & Repo Hardening *(Shipped)*
+- [x] `SECURITY.md` responsible disclosure & container threat model
+- [x] Dependabot weekly updates (`Dockerfile` base image & GitHub Actions)
+- [x] GitHub Issue Templates (Bug Report & Feature Request)
+- [x] SHA-pinned GitHub Actions with **SPDX SBOM** (`actions/attest-sbom`) & **SLSA build provenance** (`actions/attest-build-provenance`) Sigstore attestations
+- [x] Automated GitHub Releases on `v*` tags
 
 ---
 
@@ -31,7 +31,7 @@ This roadmap tracks upcoming security, usability, and observatory features for S
 ---
 
 ## 📣 Phase 3 — Community & Distribution
-- [ ] Submit `unraid/skydome-live.xml` to **Unraid Community Applications (CA)** + publish support thread.
+- [ ] Submit `unraid/overmyhouse-live.xml` to **Unraid Community Applications (CA)** + publish support thread.
 - [ ] Short animated demo GIF + launch showcase for `r/selfhosted`, `r/homelab`, and `r/unRAID`.
 
 ---

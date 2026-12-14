@@ -120,7 +120,7 @@ jobs:
           VER="${TAG#v}"
           OWNER="${GITHUB_REPOSITORY_OWNER}"
           NOTES="$(cat <<EOF
-          ## SkyDome ${TAG}
+          ## OverMyHouse ${TAG}
 
           ### Multi-Arch Docker Images (\`linux/amd64\` + \`linux/arm64\`)
           \`\`\`sh
@@ -138,7 +138,7 @@ jobs:
           EOF
           )"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "SkyDome $TAG" --notes "$NOTES"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "OverMyHouse $TAG" --notes "$NOTES"
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "SkyDome $TAG" --notes "$NOTES" --generate-notes
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "OverMyHouse $TAG" --notes "$NOTES" --generate-notes
           fi

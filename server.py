@@ -38,7 +38,7 @@ HA_TOKEN = os.environ.get("HA_TOKEN", "")
 LOCAL_ADSB_URL = os.environ.get("LOCAL_ADSB_URL", "").strip()
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "skydome-live/1.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -1680,7 +1680,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 
 
 class H(BaseHTTPRequestHandler):
-    server_version = "skydome"
+    server_version = "overmyhouse"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *a):

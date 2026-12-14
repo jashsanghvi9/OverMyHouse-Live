@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🌌 SkyDome
+# 🌌 OverMyHouse
 
 **Live Flight Radar, Weather & Sky Observatory — right over your house, with zero hardware required.**
 
@@ -20,23 +20,23 @@
 ### 1. Sky Dome & Live Sky Observatory (`1`)
 *True WGS84 zenith projection (house = center, horizon = rim) combining live aircraft trails with real-time constellations, bright planets, Moon phase, active meteor shower radiants, and a news-style **Sky Tonight** briefing.*
 
-![SkyDome Sky Observatory View](docs/screenshots/sky-observatory.png)
+![OverMyHouse Sky Observatory View](docs/screenshots/sky-observatory.png)
 
 ### 2. Radar Map, Live Weather & Airport Pickup Cards (`3`)
 *Dark-tuned OpenStreetMap radar with live NWS NEXRAD storm cells (`W`), altitude-colored trails, traffic filter pills (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`), private jet & military badges (`PVT` / `MIL`) with registered owners, and live "Leave by" pickup countdowns.*
 
-![SkyDome Map and Weather Radar View](docs/screenshots/map.png)
+![OverMyHouse Map and Weather Radar View](docs/screenshots/map.png)
 
 ### 3. 3D Backyard View & Phone Compass / AR (`2`)
 *Stand in the yard and look around in true perspective — aviation HUD heading tape, elevation arcs, click-to-aim at any watched flight, planet, or meteor shower radiant, plus mobile Compass / AR mode (`DeviceOrientationEvent`).*
 
-![SkyDome 3D Backyard View](docs/screenshots/3d-yard.png)
+![OverMyHouse 3D Backyard View](docs/screenshots/3d-yard.png)
 
 ---
 
-## 💡 Why SkyDome?
+## 💡 Why OverMyHouse?
 
-Most self-hosted flight trackers require an RTL-SDR USB dongle and antenna just to start, and focus strictly on 2D ATC tables. **SkyDome (`skydome-live`)** is built for your living room, wall/ceiling projector, or backyard phone:
+Most self-hosted flight trackers require an RTL-SDR USB dongle and antenna just to start, and focus strictly on 2D ATC tables. **OverMyHouse (`OverMyHouse-Live`)** is built for your living room, wall/ceiling projector, or backyard phone:
 
 - **Zero hardware needed** — drop in your `HOME_LAT` & `HOME_LON` and go (uses free public ADS-B feeds, with optional `LOCAL_ADSB_URL` if you *do* run an RTL-SDR / `readsb` / `ultrafeeder`).
 - **Planes + Storms + Cosmos in one place** — track what just flew over your roof, see incoming rain cells, look up who owns that private jet, and spot tonight's visible planets, constellations, and meteor showers.
@@ -49,8 +49,8 @@ Most self-hosted flight trackers require an RTL-SDR USB dongle and antenna just 
 
 ### Option A: Docker Compose (Recommended)
 ```sh
-git clone https://github.com/jashsanghvi9/skydome-live.git
-cd skydome-live
+git clone https://github.com/jashsanghvi9/OverMyHouse-Live.git
+cd OverMyHouse-Live
 cp .env.example .env
 # Edit .env and set HOME_LAT, HOME_LON (and optional HOME_AIRPORT_*)
 docker compose up -d
@@ -59,17 +59,17 @@ Open **`http://localhost:8795`**.
 
 ### Option B: Docker One-Liner (Pre-built GHCR Image)
 ```sh
-docker run -d --name skydome --restart unless-stopped \
+docker run -d --name overmyhouse --restart unless-stopped \
   -p 8795:8080 \
   -e HOME_LAT=40.7128 -e HOME_LON=-74.0060 \
   -e HOME_AIRPORT_CODE=JFK -e HOME_AIRPORT_LAT=40.6413 -e HOME_AIRPORT_LON=-73.7781 \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/skydome-live:latest
+  ghcr.io/jashsanghvi9/overmyhouse-live:latest
 ```
 
 ### Option C: Unraid
-An Unraid Community Applications template is included at [`unraid/skydome-live.xml`](unraid/skydome-live.xml). Map `/mnt/user/appdata/skydome-live` → `/data` (owned by `1000:1000`), set `HOME_LAT` & `HOME_LON`, and start the container.
+An Unraid Community Applications template is included at [`unraid/overmyhouse-live.xml`](unraid/overmyhouse-live.xml). Map `/mnt/user/appdata/overmyhouse-live` → `/data` (owned by `1000:1000`), set `HOME_LAT` & `HOME_LON`, and start the container.
 
 ### Option D: Local Python (No Docker Needed)
 Requires Python 3.10+ (stdlib only — zero `pip install`):
@@ -168,7 +168,7 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 
 - **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Enable `READ_ONLY=1` for shared or unauthenticated wall displays.
 - **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
-- **Respect community aviation feeds:** SkyDome queries free community-run services (`adsb.lol`, `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, OpenStreetMap, Iowa Environmental Mesonet). It shares one poller across all open tabs, pauses automatically when idle, and caches routes (6 h) and aircraft owners (30 d). Please **do not** run it as a high-traffic public multi-user website against free community feeds — or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
+- **Respect community aviation feeds:** OverMyHouse queries free community-run services (`adsb.lol`, `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, OpenStreetMap, Iowa Environmental Mesonet). It shares one poller across all open tabs, pauses automatically when idle, and caches routes (6 h) and aircraft owners (30 d). Please **do not** run it as a high-traffic public multi-user website against free community feeds — or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
 
 ---
 
