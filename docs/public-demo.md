@@ -14,7 +14,7 @@ OverMyHouse is designed primarily for private self-hosting (LAN, VPN/Tailscale, 
 4. **Run as non-root (`user: "1000:1000"`)** — matches the container's built-in unprivileged user.
 5. **Resource limits (`mem_limit`, `cpus`, `pids_limit`)** — caps RAM, CPU, and process/thread count under traffic spikes.
 6. **In-memory `tmpfs` for `/tmp` and `/data`** — `/data` starts empty and is wiped clean on every restart. OverMyHouse creates its route, owner, and satellite caches on first use and fails softly if a cache cannot be written.
-7. **No published host ports (`ports:` omitted)** — expose the container exclusively through your reverse proxy or Cloudflare Tunnel over a dedicated Docker network.
+7. **No published host ports (`ports:` omitted) & explicit `PUBLIC_BASE_URL`** — expose the container exclusively through your reverse proxy or Cloudflare Tunnel over a dedicated Docker network, and set `PUBLIC_BASE_URL` (e.g. `https://overmyhouse.example.com`) so `og:url` / `og:image` never trust spoofable forwarded headers (`TRUST_PROXY` stays `0`).
 8. **Dedicated isolated Docker network** — do **not** attach the demo container to networks shared with Home Assistant, Authentik, databases, or private apps.
 9. **Cap concurrent streams (`SSE_MAX_CLIENTS`)** — limits open `/api/events` connections per container (OverMyHouse already shares one background ADS-B poller across all viewers, so traffic spikes do not multiply upstream API calls).
 10. **Neutral fixed coordinates** — always use a public landmark/city (e.g., NYC / JFK), **never** your home address. Never mount API keys, drive-time configs, or visitor geolocation.
@@ -28,7 +28,7 @@ Save as `docker-compose.demo.yml` (contains no secrets — attach only your reve
 ```yaml
 services:
   overmyhouse-demo:
-    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.4.1
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.4.2
     container_name: overmyhouse-demo
     restart: unless-stopped
     user: "1000:1000"
@@ -51,6 +51,7 @@ services:
       HOME_AIRPORT_CODE: "JFK"
       READ_ONLY: "1"
       DEMO_MODE: "1"
+      PUBLIC_BASE_URL: "https://overmyhouse.example.com"
       SSE_MAX_CLIENTS: "32"
       POLL_SEC: "10"
       POLL_MAX_SEC: "30"

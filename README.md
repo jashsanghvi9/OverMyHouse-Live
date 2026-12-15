@@ -68,7 +68,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.4.1
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.4.2
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -124,6 +124,8 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `RADAR_PROVIDER` | `auto` | Weather radar tiles: `auto` (US NWS NEXRAD inside US coverage, Global **RainViewer** worldwide), `rainviewer`, or `nexrad`. Also switchable live in **Controls**. |
 | `READ_ONLY` | `0` | Set to `1` to block all `POST`/`DELETE` mutations and hide edit controls (ideal for shared/public kiosks). |
 | `DEMO_MODE` | `0` | Set to `1` (alongside `READ_ONLY=1`) on public demo instances to show the accessible welcome `<dialog>`, persistent `Demo · NYC · read-only` corner pill, and `"Disabled in demo"` hints. Off by default for self-hosters. |
+| `PUBLIC_BASE_URL` | — | Optional public origin (e.g. `https://example.com`) used for `og:url`, `og:image`, and same-origin checks. **Behind an HTTPS proxy, set `PUBLIC_BASE_URL`, otherwise `og:url`/`og:image` use `http://`.** Ignores request headers when set. |
+| `TRUST_PROXY` | `0` | Set to `1` only if you want `og:url` / `og:image` and the same-origin write check to accept `X-Forwarded-Host` and `X-Forwarded-Proto` from a trusted reverse proxy when `PUBLIC_BASE_URL` is unset. Off by default so forged forwarded headers are ignored. |
 | `SSE_MAX_CLIENTS` | `16` | Maximum simultaneous `/api/events` SSE browser streams accepted by the server. |
 | `HA_PUSH`, `HA_URL`, `HA_TOKEN` | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. |
 

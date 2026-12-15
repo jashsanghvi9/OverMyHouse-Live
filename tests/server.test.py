@@ -749,25 +749,72 @@ class PortabilityConfigTests(unittest.TestCase):
             def __init__(self, headers):
                 self.headers = headers
 
-        proxied = FakeHandler({"Host": "127.0.0.1:8080", "X-Forwarded-Host": "flights.example.com",
-                               "Origin": "https://flights.example.com"})
-        self.assertTrue(proxied.same_origin())
-
-        orig_ro = S.READ_ONLY
-        S.READ_ONLY = True
+        orig_ro, orig_tp, orig_pub = S.READ_ONLY, S.TRUST_PROXY, S.PUBLIC_BASE_URL
+        orig_data_dir, orig_drive_file = S.DATA_DIR, S.DRIVE_CONFIG_FILE
         srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            port = srv.server_address[1]
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            c.request("POST", "/api/watch", json.dumps({"query": "AA100"}),
-                      {"Content-Type": "application/json", "X-Requested-With": "overhead"})
-            r = c.getresponse(); body = json.loads(r.read())
-            self.assertEqual(r.status, 403)
-            self.assertEqual(body["error"], "read-only mode")
-            c.close()
+            with tempfile.TemporaryDirectory(prefix="omh-same-origin-") as td:
+                S.DATA_DIR = Path(td)
+                S.DRIVE_CONFIG_FILE = Path(td) / "drive_config.json"
+                S._drive_config_cache.update(sig=None, data=None)
+                port = srv.server_address[1]
+                body = json.dumps({"provider": "none"})
+
+                def post_drive(headers):
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c.request("POST", "/api/drive-config", body, {
+                        "Content-Type": "application/json",
+                        "X-Requested-With": "overhead",
+                        **headers,
+                    })
+                    r = c.getresponse(); raw = r.read(); c.close()
+                    return r.status, json.loads(raw)
+
+                # 1. TRUST_PROXY off (default): forged Origin + X-Forwarded-Host must return 403
+                S.READ_ONLY = False
+                S.TRUST_PROXY = False
+                S.PUBLIC_BASE_URL = ""
+                forged = FakeHandler({
+                    "Host": "127.0.0.1:8080", "X-Forwarded-Host": "evil.example",
+                    "Origin": "https://evil.example",
+                })
+                self.assertFalse(forged.same_origin())
+                st, _ = post_drive({"X-Forwarded-Host": "evil.example", "Origin": "https://evil.example"})
+                self.assertEqual(st, 403)
+
+                # 2. TRUST_PROXY=1 with matching X-Forwarded-Host + Origin must return 200
+                S.TRUST_PROXY = True
+                proxied = FakeHandler({
+                    "Host": "127.0.0.1:8080", "X-Forwarded-Host": "flights.example.com",
+                    "Origin": "https://flights.example.com",
+                })
+                self.assertTrue(proxied.same_origin())
+                st, _ = post_drive({"X-Forwarded-Host": "flights.example.com", "Origin": "https://flights.example.com"})
+                self.assertEqual(st, 200)
+
+                # 3. PUBLIC_BASE_URL set (even with TRUST_PROXY off): Origin matching public host must return 200
+                S.TRUST_PROXY = False
+                S.PUBLIC_BASE_URL = "https://public.example.com"
+                st, _ = post_drive({"Origin": "https://public.example.com"})
+                self.assertEqual(st, 200)
+                st, _ = post_drive({"X-Forwarded-Host": "evil.example", "Origin": "https://evil.example"})
+                self.assertEqual(st, 403)
+
+                # 4. READ_ONLY=1 blocks writes with 403
+                S.PUBLIC_BASE_URL = ""
+                S.READ_ONLY = True
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("POST", "/api/watch", json.dumps({"query": "AA100"}),
+                          {"Content-Type": "application/json", "X-Requested-With": "overhead"})
+                r = c.getresponse(); resp = json.loads(r.read())
+                self.assertEqual(r.status, 403)
+                self.assertEqual(resp["error"], "read-only mode")
+                c.close()
         finally:
-            S.READ_ONLY = orig_ro
+            S.READ_ONLY, S.TRUST_PROXY, S.PUBLIC_BASE_URL = orig_ro, orig_tp, orig_pub
+            S.DATA_DIR, S.DRIVE_CONFIG_FILE = orig_data_dir, orig_drive_file
+            S._drive_config_cache.update(sig=None, data=None)
             srv.shutdown(); srv.server_close()
 
     def test_units_env_parsing_and_meta(self):
@@ -1220,32 +1267,82 @@ class PortabilityConfigTests(unittest.TestCase):
         import http.client, threading
         from http.server import ThreadingHTTPServer
 
-        self.assertEqual(
-            S.request_origin({"Host": "overmyhouse.jashsanghvi.com", "X-Forwarded-Proto": "https"}),
-            "https://overmyhouse.jashsanghvi.com",
-        )
-        # Reject untrusted / injection Host headers cleanly
-        self.assertEqual(S.request_origin({"Host": 'evil.com"><script>'}), "")
-
+        orig_pub, orig_tp = S.PUBLIC_BASE_URL, S.TRUST_PROXY
         srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             port = srv.server_address[1]
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            c.request("GET", "/", headers={"Host": "overmyhouse.jashsanghvi.com", "X-Forwarded-Proto": "https"})
-            r = c.getresponse()
-            html = r.read().decode("utf-8")
-            hdrs = {k.lower(): v for k, v in r.getheaders()}
-            c.close()
-            self.assertEqual(r.status, 200)
+
+            def get_root(headers=None):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/", headers=headers or {})
+                r = c.getresponse()
+                html = r.read().decode("utf-8")
+                hdrs = {k.lower(): v for k, v in r.getheaders()}
+                c.close()
+                return r.status, hdrs, html
+
+            # 1. Default (TRUST_PROXY=False, PUBLIC_BASE_URL=""): ignore forged X-Forwarded-Host / Proto!
+            S.PUBLIC_BASE_URL = ""
+            S.TRUST_PROXY = False
+            st, hdrs, html = get_root({
+                "Host": "home.local:8795",
+                "X-Forwarded-Host": "evil.example",
+                "X-Forwarded-Proto": "https",
+            })
+            self.assertEqual(st, 200)
             self.assertNotIn("set-cookie", hdrs)
-            self.assertIn('<meta property="og:url" content="https://overmyhouse.jashsanghvi.com/">', html)
-            self.assertIn('<meta property="og:image" content="https://overmyhouse.jashsanghvi.com/og-preview.png">', html)
-            self.assertIn('<meta name="twitter:image" content="https://overmyhouse.jashsanghvi.com/og-preview.png">', html)
+            self.assertNotIn("evil.example", html)
+            self.assertIn('<meta property="og:url" content="http://home.local:8795/">', html)
+            self.assertIn('<meta property="og:image" content="http://home.local:8795/og-preview.png">', html)
+            self.assertIn('<meta name="twitter:image" content="http://home.local:8795/og-preview.png">', html)
             self.assertIn('name="twitter:card" content="summary_large_image"', html)
             self.assertIn("OverMyHouse by Jash Sanghvi", html)
             self.assertNotIn("<!-- OG_URL_META -->", html)
 
+            # 2. PUBLIC_BASE_URL set: always wins and ignores ALL request headers (even forged Host)
+            S.PUBLIC_BASE_URL = S.parse_public_base_url("https://overmyhouse.jashsanghvi.com/")
+            S.TRUST_PROXY = False
+            st, _, html = get_root({
+                "Host": "forged-host.example",
+                "X-Forwarded-Host": "evil.example",
+                "X-Forwarded-Proto": "http",
+            })
+            self.assertEqual(st, 200)
+            self.assertNotIn("forged-host.example", html)
+            self.assertNotIn("evil.example", html)
+            self.assertIn('<meta property="og:url" content="https://overmyhouse.jashsanghvi.com/">', html)
+            self.assertIn('<meta property="og:image" content="https://overmyhouse.jashsanghvi.com/og-preview.png">', html)
+
+            # 3. TRUST_PROXY=True (and PUBLIC_BASE_URL unset): honors validated X-Forwarded-Host & Proto
+            S.PUBLIC_BASE_URL = ""
+            S.TRUST_PROXY = True
+            st, _, html = get_root({
+                "Host": "127.0.0.1:8080",
+                "X-Forwarded-Host": "proxy.example.com",
+                "X-Forwarded-Proto": "https",
+            })
+            self.assertEqual(st, 200)
+            self.assertIn('<meta property="og:url" content="https://proxy.example.com/">', html)
+            self.assertIn('<meta property="og:image" content="https://proxy.example.com/og-preview.png">', html)
+
+            # 4. Strict host validation rejects spaces, quotes, angle brackets, slashes, bad ports
+            for bad in (
+                'evil.com"><script>',
+                "evil.com/path",
+                "evil.com\\bad",
+                "bad host.com",
+                "evil.com'x",
+                "evil.com:99999",
+                "evil.com:0",
+            ):
+                self.assertEqual(S.valid_host(bad), "", msg=bad)
+                self.assertEqual(S.request_origin({"Host": bad, "X-Forwarded-Host": bad}), "", msg=bad)
+            self.assertEqual(S.parse_public_base_url("javascript:alert(1)"), "")
+            self.assertEqual(S.parse_public_base_url("https://user:pass@evil.com"), "")
+            self.assertEqual(S.parse_public_base_url("https://example.com/subpath"), "")
+
+            # 5. /og-preview.png serves valid PNG without cookies
             c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             c.request("GET", "/og-preview.png")
             r = c.getresponse()
@@ -1257,6 +1354,7 @@ class PortabilityConfigTests(unittest.TestCase):
             self.assertNotIn("set-cookie", hdrs_p)
             self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         finally:
+            S.PUBLIC_BASE_URL, S.TRUST_PROXY = orig_pub, orig_tp
             srv.shutdown(); srv.server_close()
 
         ci_yml = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci-release.yml"

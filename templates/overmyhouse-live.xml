@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.4.1</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:1.4.2</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
@@ -34,6 +34,8 @@ Your home coordinates stay on your server, except for map and radar tiles your b
   <Config Name="METAR Stations (Optional)" Target="METAR_STATIONS" Default="" Mode="" Description="Comma-separated ICAO weather station IDs (e.g. KJFK,KLGA). Leave blank to auto-discover nearby stations." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Weather Radar Provider" Target="RADAR_PROVIDER" Default="auto" Mode="" Description="Weather radar tiles: 'auto' (US NEXRAD inside US, Global RainViewer worldwide), 'rainviewer', or 'nexrad'." Type="Variable" Display="advanced" Required="false" Mask="false">auto</Config>
   <Config Name="Read-Only Mode" Target="READ_ONLY" Default="0" Mode="" Description="Set to 1 to disable edits (watch list, drive config, settings) for shared/public kiosk displays." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="Public Base URL (Optional)" Target="PUBLIC_BASE_URL" Default="" Mode="" Description="OPTIONAL. Public origin (e.g. https://flights.example.com) used for og:url, og:image link previews, and same-origin write checks. Set this if you expose OverMyHouse behind a reverse proxy or Cloudflare Tunnel; ignores request headers when set." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Trust Proxy Headers (Optional)" Target="TRUST_PROXY" Default="0" Mode="" Description="OPTIONAL. Set to 1 only if behind a trusted reverse proxy and PUBLIC_BASE_URL is unset, so og:url/og:image and same-origin write checks may read X-Forwarded-Host and X-Forwarded-Proto. Leave 0 (default) to ignore forwarded headers." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
   <Config Name="Home ADS-B Receiver URL (Optional)" Target="LOCAL_ADSB_URL" Default="" Mode="" Description="Read directly from your own home RTL-SDR receiver (readsb, tar1090, ultrafeeder, or piaware aircraft.json — e.g. http://ultrafeeder:80/data/aircraft.json). Automatically uses a fast 2s poll." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="Home Receiver Only (No Public Fallback)" Target="LOCAL_ADSB_ONLY" Default="0" Mode="" Description="Set to 1 to read exclusively from LOCAL_ADSB_URL without falling back to public ADS-B feeds." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
   <Config Name="adsb.lol API Key (Optional)" Target="ADSB_LOL_API_KEY" Default="" Mode="" Description="Optional adsb.lol feeder or ad-hoc API key (sent as x-api-key only to api.adsb.lol for higher daily request quotas)." Type="Variable" Display="advanced" Required="false" Mask="true"/>

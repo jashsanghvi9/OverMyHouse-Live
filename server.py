@@ -1,5 +1,5 @@
 """Overhead flights: tiny stdlib server. Caches free ADS-B feeds, serves the page, keeps the watch list."""
-import json, math, os, re, signal, threading, time, uuid, urllib.parse, urllib.request, urllib.error
+import html as html_lib, json, math, os, re, signal, threading, time, uuid, urllib.parse, urllib.request, urllib.error
 import dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib
 from collections import deque
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -44,8 +44,44 @@ ROUTE_MEM_MAX = int(os.environ.get("ROUTE_MEM_MAX", "2000"))
 OWNER_MEM_MAX = int(os.environ.get("OWNER_MEM_MAX", str(owners_lib.MEM_MAX)))
 START_TIME = time.time()
 PORT = int(os.environ.get("PORT", "8080"))
+_HOST_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
+    r"|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?$"
+)
+
+
+def valid_host(raw):
+    """Validate a hostname[:port] value; reject spaces, quotes, angle brackets, slashes, or bad ports."""
+    if not isinstance(raw, str) or not raw or len(raw) > 253:
+        return ""
+    if any(c.isspace() or c in "\"'<>/\\" for c in raw):
+        return ""
+    m = _HOST_RE.fullmatch(raw)
+    if not m:
+        return ""
+    if m.group(1) is not None and not (1 <= int(m.group(1)) <= 65535):
+        return ""
+    return raw
+
+
+def parse_public_base_url(raw):
+    """Parse an optional PUBLIC_BASE_URL (e.g. https://example.com); returns '' if unset or invalid."""
+    s = (raw or "").strip().rstrip("/")
+    if not s or any(c.isspace() or c in "\"'<>" for c in s):
+        return ""
+    u = urllib.parse.urlsplit(s)
+    if u.scheme.lower() not in ("http", "https") or u.username or u.password or u.query or u.fragment or u.path:
+        return ""
+    host = valid_host(u.netloc)
+    return f"{u.scheme.lower()}://{host}" if host else ""
+
+
 READ_ONLY = os.environ.get("READ_ONLY", "0").strip().lower() in ("1", "true", "yes")
 DEMO_MODE = os.environ.get("DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes")
+_RAW_PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip()
+PUBLIC_BASE_URL = parse_public_base_url(_RAW_PUBLIC_BASE_URL)
 DEMO_ACK_VERSION = "2026-12-14"
 DEMO_REPO_URL = "https://github.com/jashsanghvi9/OverMyHouse-Live"
 
@@ -80,7 +116,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.4.1 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.4.2 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -228,6 +264,10 @@ limited_flag = False
 
 def log(msg):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+
+
+if _RAW_PUBLIC_BASE_URL and not PUBLIC_BASE_URL:
+    log("WARNING: PUBLIC_BASE_URL is invalid and ignored (expected http:// or https:// hostname[:port], e.g. https://example.com)")
 
 
 def ensure_data_dir(data_dir=None):
@@ -1912,29 +1952,38 @@ def render_demo_ui():
     )
 
 
-_HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,253}$")
+def request_origin(headers, conn_scheme="http"):
+    """Build a safe scheme://host origin for og:url & og:image.
 
-
-def request_origin(headers):
-    """Build a safe scheme://host origin from Host / X-Forwarded-* headers for absolute og:url & og:image."""
+    Precedence:
+    1. PUBLIC_BASE_URL (if configured) — always wins, ignores all request headers.
+    2. TRUST_PROXY=1 — reads X-Forwarded-Host / X-Forwarded-Proto (falling back to Host / conn_scheme).
+    3. Default (TRUST_PROXY=0) — reads only plain Host + actual connection scheme.
+    """
+    if PUBLIC_BASE_URL:
+        return PUBLIC_BASE_URL
     if not headers:
         return ""
-    host = (headers.get("X-Forwarded-Host") or headers.get("Host") or "").split(",", 1)[0].strip()
-    if not host or not _HOST_RE.fullmatch(host):
-        return ""
-    proto = (headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
-    if proto not in ("http", "https"):
-        proto = "http" if host.startswith(("127.0.0.1", "localhost", "[::1]")) else "https"
-    return f"{proto}://{host}"
+    scheme = conn_scheme if conn_scheme in ("http", "https") else "http"
+    if TRUST_PROXY:
+        raw_host = (headers.get("X-Forwarded-Host") or headers.get("Host") or "").split(",", 1)[0].strip()
+        raw_proto = (headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+        if raw_proto in ("http", "https"):
+            scheme = raw_proto
+    else:
+        raw_host = headers.get("Host") or ""
+    host = valid_host(raw_host)
+    return f"{scheme}://{host}" if host else ""
 
 
-def render_og_url_meta(headers=None):
-    """Render og:url, og:image, and twitter:image tags so shared links display a rich preview card."""
-    origin = request_origin(headers)
-    img_url = f"{origin}/og-preview.png" if origin else "/og-preview.png"
+def render_og_url_meta(headers=None, conn_scheme="http"):
+    """Render HTML-escaped og:url, og:image, and twitter:image tags so shared links preview cleanly."""
+    origin = request_origin(headers, conn_scheme=conn_scheme)
+    img_url = html_lib.escape(f"{origin}/og-preview.png" if origin else "/og-preview.png", quote=True)
     lines = []
     if origin:
-        lines.append(f'  <meta property="og:url" content="{origin}/">')
+        og_url = html_lib.escape(f"{origin}/", quote=True)
+        lines.append(f'  <meta property="og:url" content="{og_url}">')
     lines.extend([
         f'  <meta property="og:image" content="{img_url}">',
         '  <meta property="og:image:width" content="1200">',
@@ -1945,10 +1994,10 @@ def render_og_url_meta(headers=None):
     return "\n".join(lines)
 
 
-def render_index_html(raw_bytes, headers=None):
+def render_index_html(raw_bytes, headers=None, conn_scheme="http"):
     """Inject OG preview URLs and optional DEMO_MODE markup; keep self-hosted HTML clean when demo is off."""
     text = raw_bytes.decode("utf-8")
-    text = text.replace("<!-- OG_URL_META -->", render_og_url_meta(headers))
+    text = text.replace("<!-- OG_URL_META -->", render_og_url_meta(headers, conn_scheme=conn_scheme))
     return text.replace("<!-- DEMO_UI -->", render_demo_ui()).encode("utf-8")
 
 
@@ -2093,12 +2142,23 @@ class H(BaseHTTPRequestHandler):
         return json.loads(raw or b"{}")
 
     def same_origin(self):
-        """Block cross-site writes: Origin (or Referer) must name this host. Browsers always send one on fetch POSTs."""
-        from urllib.parse import urlsplit
-        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",", 1)[0].strip().lower()
+        """Block cross-site writes: Origin (or Referer) netloc must match an allowed host."""
+        allowed = set()
+        h = valid_host((self.headers.get("Host") or "").strip()).lower()
+        if h:
+            allowed.add(h)
+        if PUBLIC_BASE_URL:
+            pub_host = urllib.parse.urlsplit(PUBLIC_BASE_URL).netloc.lower()
+            if pub_host:
+                allowed.add(pub_host)
+        if TRUST_PROXY:
+            xfh = valid_host((self.headers.get("X-Forwarded-Host") or "").split(",", 1)[0].strip()).lower()
+            if xfh:
+                allowed.add(xfh)
         src = self.headers.get("Origin") or self.headers.get("Referer") or ""
         try:
-            return bool(host) and urlsplit(src).netloc.lower() == host
+            netloc = urllib.parse.urlsplit(src).netloc.lower()
+            return bool(netloc) and netloc in allowed
         except Exception:
             return False
 
