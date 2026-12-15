@@ -95,6 +95,14 @@ body.flip-x.flip-y { transform: scale(-1, -1); }
   content: ""; width: .4rem; height: .4rem; border-radius: 50%;
   background: var(--landing); box-shadow: 0 0 8px var(--landing);
 }
+.hud-pill.sdr {
+  border-color: color-mix(in oklab, var(--home) 45%, var(--edge));
+  color: var(--home); pointer-events: auto;
+}
+.hud-pill.sdr::before {
+  content: ""; width: .4rem; height: .4rem; border-radius: 50%;
+  background: var(--home); box-shadow: 0 0 8px var(--home);
+}
 #drive {
   margin: .32rem 0 0; font-size: clamp(.72rem, 1vw, .84rem);
   color: #b7d2f7; text-shadow: 0 2px 12px #000; letter-spacing: .01em;
@@ -838,6 +846,27 @@ body.view-sky #compass { display: none !important; }
 #detail-body .alert { color: var(--alert); font-weight: 700; }
 #detail-body .climb { color: var(--home); }
 #detail-body .descend { color: var(--landing); }
+.rssi-row { display: inline-flex; align-items: center; gap: .42rem; flex-wrap: wrap; }
+.rssi-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.rssi-bars i {
+  display: block; width: 3px; border-radius: 1px;
+  background: rgba(148, 170, 210, .2);
+}
+.rssi-bars i:nth-child(1) { height: 4px; }
+.rssi-bars i:nth-child(2) { height: 6px; }
+.rssi-bars i:nth-child(3) { height: 8px; }
+.rssi-bars i:nth-child(4) { height: 10px; }
+.rssi-bars i:nth-child(5) { height: 12px; }
+.rssi-bars.lvl-5 i.on, .rssi-bars.lvl-4 i.on { background: var(--home); box-shadow: 0 0 6px color-mix(in oklab, var(--home) 55%, transparent); }
+.rssi-bars.lvl-3 i.on { background: var(--cyan); }
+.rssi-bars.lvl-2 i.on { background: var(--landing); }
+.rssi-bars.lvl-1 i.on { background: var(--alert); }
+.rssi-qual { font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.rssi-qual.lvl-5, .rssi-qual.lvl-4 { color: var(--home); }
+.rssi-qual.lvl-3 { color: var(--cyan); }
+.rssi-qual.lvl-2 { color: var(--landing); }
+.rssi-qual.lvl-1 { color: var(--alert); }
+.rssi-meta { color: var(--dim); font-size: .8em; }
 .dlg-actions {
   display: flex; flex-wrap: wrap; gap: .48rem; margin-top: .95rem;
   padding-top: .8rem; border-top: 1px solid var(--edge);

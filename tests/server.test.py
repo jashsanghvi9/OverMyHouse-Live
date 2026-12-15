@@ -1362,6 +1362,317 @@ class PortabilityConfigTests(unittest.TestCase):
             txt = ci_yml.read_text("utf-8")
             self.assertIn("latest=false", txt)
 
+    def test_local_sdr_telemetry_stats_and_range_tracking(self):
+        orig_sdr = dict(S.sdr_stats)
+        orig_src = S.cache.get("source")
+        try:
+            S.sdr_stats.update(
+                prev_msgs=None, prev_t=0.0, msg_rate=None,
+                max_range_mi=None, peak_range_mi=None,
+                rssi_best=None, rssi_avg=None, ac_total=0, ac_pos=0,
+            )
+            ac1 = S.norm_ac({
+                "hex": "a1b2c3", "flight": "AAL100", "lat": S.HOME_LAT + 1.0, "lon": S.HOME_LON,
+                "alt_baro": 32000, "gs": 450, "track": 90, "rssi": -14.2, "messages": 412,
+            })
+            self.assertEqual(ac1["rssi"], -14.2)
+            self.assertEqual(ac1["msgs"], 412)
+
+            lst1 = [
+                {"hex": "a1b2c3", "lat": S.HOME_LAT + 1.0, "lon": S.HOME_LON, "rssi": -14.2},
+                {"hex": "d4e5f6", "lat": S.HOME_LAT + 0.1, "lon": S.HOME_LON, "rssi": -6.8},
+                {"hex": "bad999", "lat": S.HOME_LAT + 13.0, "lon": S.HOME_LON, "rssi": -22.0},  # > 450 mi bogus position
+                {"hex": "112233", "rssi": -49.5},   # positionless + dummy noise RSSI
+            ]
+            S.update_sdr_stats({"messages": 1000}, lst1, now=1000.0)
+            self.assertIsNone(S.sdr_stats["msg_rate"])
+            # Bogus ~900 mi position is skipped entirely (excluded from range, ac_pos, ac_total, and RSSI stats)
+            self.assertEqual(S.sdr_stats["ac_total"], 3)
+            self.assertEqual(S.sdr_stats["ac_pos"], 2)
+            self.assertAlmostEqual(S.sdr_stats["max_range_mi"], 69.1, delta=0.5)
+            self.assertEqual(S.sdr_stats["rssi_best"], -6.8)
+            self.assertAlmostEqual(S.sdr_stats["rssi_avg"], -10.5, delta=0.1)
+
+            # Second poll 2s later with closer aircraft -> msg_rate computed, peak_range preserved
+            lst2 = [{"hex": "d4e5f6", "lat": S.HOME_LAT + 0.2, "lon": S.HOME_LON, "rssi": -8.0}]
+            S.update_sdr_stats({"messages": 1360}, lst2, now=1002.0)
+            self.assertEqual(S.sdr_stats["msg_rate"], 180.0)
+            self.assertLess(S.sdr_stats["max_range_mi"], S.sdr_stats["peak_range_mi"])
+            self.assertAlmostEqual(S.sdr_stats["peak_range_mi"], 69.1, delta=0.5)
+
+            # Counter reset on receiver restart clears msg_rate safely instead of going negative
+            S.update_sdr_stats({"messages": 40}, lst2, now=1004.0)
+            self.assertIsNone(S.sdr_stats["msg_rate"])
+
+            # Public payload only appears when source == local-adsb
+            S.cache["source"] = "local-adsb"
+            pub = S.sdr_public()
+            self.assertIsNotNone(pub)
+            self.assertTrue(pub["active"])
+            self.assertAlmostEqual(pub["peak_range_mi"], 69.1, delta=0.5)
+            S.cache["source"] = "adsb.lol"
+            self.assertIsNone(S.sdr_public())
+        finally:
+            S.sdr_stats.clear()
+            S.sdr_stats.update(orig_sdr)
+            S.cache["source"] = orig_src
+
+    def test_unraid_template_separates_required_and_optional_with_guides(self):
+        import xml.etree.ElementTree as ET
+        tpl = Path(__file__).resolve().parent.parent / "templates" / "overmyhouse-live.xml"
+        root = ET.parse(tpl).getroot()
+        configs = root.findall("Config")
+        always = [c for c in configs if c.attrib.get("Display") == "always"]
+        advanced = [c for c in configs if c.attrib.get("Display") == "advanced"]
+        self.assertEqual(len(always), 4)
+        for c in always:
+            self.assertEqual(c.attrib.get("Required"), "true", c.attrib.get("Name"))
+            self.assertIn("REQUIRED", c.attrib.get("Description", ""))
+        self.assertGreaterEqual(len(advanced), 10)
+        for c in advanced:
+            self.assertEqual(c.attrib.get("Required"), "false", c.attrib.get("Name"))
+            self.assertIn("OPTIONAL", c.attrib.get("Description", ""))
+
+    def test_subpath_relative_assets_and_stripprefix_proxy(self):
+        import http.client, re, threading, urllib.parse
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        root_dir = Path(__file__).resolve().parent.parent
+        static_dir = root_dir / "static"
+
+        # 1. Static assets, manifest, fonts.css, and JS must use relative URLs (no root-anchored paths)
+        manifest = json.loads((static_dir / "manifest.json").read_text("utf-8"))
+        self.assertEqual(manifest["start_url"], "./")
+        self.assertEqual(manifest["icons"][0]["src"], "icon.svg")
+
+        index_html = (static_dir / "index.html").read_text("utf-8")
+        self.assertIsNone(re.search(r'(?:href|src)="/', index_html))
+        fonts_css = (static_dir / "vendor" / "fonts.css").read_text("utf-8")
+        self.assertNotIn("url(/", fonts_css)
+        for js_path in sorted(static_dir.glob("*.js")):
+            js_txt = js_path.read_text("utf-8")
+            self.assertIsNone(
+                re.search(r"""(?:fetch|EventSource|api)\([^)]*["'`]/api/""", js_txt),
+                msg=f"Root-anchored /api/ call found in {js_path.name}",
+            )
+
+        # 2. Works both at / and behind a simulated Traefik StripPrefix('/flights') proxy at /flights/
+        backend = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        b_port = backend.server_address[1]
+        threading.Thread(target=backend.serve_forever, daemon=True).start()
+
+        class StripPrefixProxy(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+            def do_GET(self):
+                if not self.path.startswith("/flights/"):
+                    self.send_response(404); self.end_headers(); return
+                stripped = self.path[len("/flights"):]
+                c = http.client.HTTPConnection("127.0.0.1", b_port, timeout=5)
+                c.request("GET", stripped, headers={"Host": f"127.0.0.1:{b_port}"})
+                r = c.getresponse()
+                body = r.read()
+                ctype = r.getheader("Content-Type", "application/octet-stream")
+                c.close()
+                self.send_response(r.status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        proxy = ThreadingHTTPServer(("127.0.0.1", 0), StripPrefixProxy)
+        p_port = proxy.server_address[1]
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        try:
+            for host_port, base_path in ((b_port, "/"), (p_port, "/flights/")):
+                c = http.client.HTTPConnection("127.0.0.1", host_port, timeout=5)
+                c.request("GET", base_path)
+                r = c.getresponse(); html = r.read().decode("utf-8"); c.close()
+                self.assertEqual(r.status, 200)
+                base_url = f"http://127.0.0.1:{host_port}{base_path}"
+                # Check every linked asset + relative API endpoints resolve and return 200
+                refs = re.findall(r'(?:href|src)="([^"]+)"', html)
+                local_refs = [u for u in refs if not u.startswith(("http://", "https://", "?", "#"))]
+                self.assertGreaterEqual(len(local_refs), 10)
+                for rel in local_refs + ["api/meta", "api/state"]:
+                    resolved = urllib.parse.urlsplit(urllib.parse.urljoin(base_url, rel))
+                    self.assertTrue(resolved.path.startswith(base_path), msg=f"{rel} -> {resolved.path}")
+                    c = http.client.HTTPConnection("127.0.0.1", host_port, timeout=5)
+                    c.request("GET", resolved.path)
+                    r = c.getresponse(); r.read(); c.close()
+                    self.assertEqual(r.status, 200, msg=f"GET {resolved.path} failed")
+        finally:
+            proxy.shutdown(); proxy.server_close()
+            backend.shutdown(); backend.server_close()
+
+    def test_atomic_writes_unique_temp_cleanup_and_disk_cache_merge(self):
+        import concurrent.futures, stat
+
+        with tempfile.TemporaryDirectory(prefix="omh-safe-writes-") as td:
+            d = Path(td)
+
+            # 1. Unique temp file per write (includes pid & thread id) + mode 0600 honored
+            seen_tmps = []
+            real_replace = os.replace
+
+            def spy_replace(src, dst):
+                seen_tmps.append(Path(src).name)
+                return real_replace(src, dst)
+
+            orig_replace = S.os.replace
+            try:
+                S.os.replace = spy_replace
+                target = d / "drive_config.json"
+                S.atomic_write_json(target, {"provider": "none"}, mode=0o600)
+                S.atomic_write_json(target, {"provider": "osrm"}, mode=0o600)
+            finally:
+                S.os.replace = orig_replace
+
+            self.assertEqual(len(seen_tmps), 2)
+            self.assertNotEqual(seen_tmps[0], seen_tmps[1])
+            self.assertIn(str(os.getpid()), seen_tmps[0])
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(target.read_text("utf-8")), {"provider": "osrm"})
+            self.assertEqual(list(d.glob("*.tmp")), [])
+
+            # 2. Failed replace cleans up temp file instead of leaving orphan .tmp files
+            def fail_replace(src, dst):
+                raise OSError("simulated disk error")
+
+            try:
+                S.os.replace = fail_replace
+                with self.assertRaises(OSError):
+                    S.atomic_write_json(d / "settings.json", {"rot": 90})
+            finally:
+                S.os.replace = orig_replace
+            self.assertEqual(list(d.glob("*.tmp")), [])
+
+            # 3. Concurrent multi-thread writes never collide or leave .tmp files
+            conc_target = d / "watched.json"
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                futs = [ex.submit(S.atomic_write_json, conc_target, [{"n": i}]) for i in range(24)]
+                for f in futs:
+                    f.result()
+            parsed = json.loads(conc_target.read_text("utf-8"))
+            self.assertIsInstance(parsed, list)
+            self.assertEqual(list(d.glob("*.tmp")), [])
+
+            # 4. Route & owner cache saves re-read and merge disk entries instead of wiping another writer
+            orig_rf, orig_of = S.ROUTE_FILE, S.OWNER_FILE
+            with S.route_lock:
+                orig_rm = dict(S.route_mem)
+            with S.owner_lock:
+                orig_om = dict(S.owner_mem)
+            try:
+                now = time.time()
+                S.ROUTE_FILE = d / "routes.json"
+                S.ROUTE_FILE.write_text(json.dumps({
+                    "AAL100": {"t": now - 60, "data": {"short": "JFK→LAX"}},
+                    "UAL300": {"t": now - 120, "data": {"short": "OLD→VAL"}},
+                    "OLD999": {"t": now - 999999, "data": {"short": "EXP→IRD"}},
+                }), "utf-8")
+                with S.route_lock:
+                    S.route_mem.clear()
+                    S.route_mem["DAL200"] = {"t": now - 10, "data": {"short": "ATL→BOS"}}
+                    S.route_mem["UAL300"] = {"t": now - 5, "data": {"short": "EWR→SFO"}}
+                S.save_route_cache()
+                r_disk = json.loads(S.ROUTE_FILE.read_text("utf-8"))
+                self.assertIn("AAL100", r_disk)
+                self.assertIn("DAL200", r_disk)
+                self.assertEqual(r_disk["UAL300"]["data"]["short"], "EWR→SFO")
+                self.assertNotIn("OLD999", r_disk)
+
+                S.OWNER_FILE = d / "aircraft_owners.json"
+                S.OWNER_FILE.write_text(json.dumps({
+                    "A11111": {"t": now - 60, "data": {"name": "Writer A Corp"}},
+                    "C33333": {"t": now - 120, "data": {"name": "Old Owner"}},
+                    "D44444": {"t": now - 9999999, "data": {"name": "Expired Owner"}},
+                }), "utf-8")
+                with S.owner_lock:
+                    S.owner_mem.clear()
+                    S.owner_mem["B22222"] = {"t": now - 10, "data": {"name": "Writer B LLC"}}
+                    S.owner_mem["C33333"] = {"t": now - 5, "data": {"name": "New Owner"}}
+                S.save_owner_cache()
+                o_disk = json.loads(S.OWNER_FILE.read_text("utf-8"))
+                self.assertIn("A11111", o_disk)
+                self.assertIn("B22222", o_disk)
+                self.assertEqual(o_disk["C33333"]["data"]["name"], "New Owner")
+                self.assertNotIn("D44444", o_disk)
+            finally:
+                S.ROUTE_FILE, S.OWNER_FILE = orig_rf, orig_of
+                with S.route_lock:
+                    S.route_mem.clear(); S.route_mem.update(orig_rm)
+                with S.owner_lock:
+                    S.owner_mem.clear(); S.owner_mem.update(orig_om)
+
+    def test_docker_secret_file_env_vars_precedence_and_no_leak(self):
+        with tempfile.TemporaryDirectory(prefix="omh-secrets-") as td:
+            d = Path(td)
+            secret_file = d / "adsb_lol_api_key"
+            secret_file.write_text("file-secret-value-999\n", "utf-8")
+            tt_file = d / "tomtom_key"
+            tt_file.write_text("tomtom-from-file-123\r\n", "utf-8")
+            ha_file = d / "ha_token"
+            ha_file.write_text("ha-token-from-file-456\n", "utf-8")
+
+            # 1. Plain env var works when _FILE is unset
+            self.assertEqual(S.read_secret_env("ADSB_LOL_API_KEY", {"ADSB_LOL_API_KEY": "env-only"}), "env-only")
+
+            # 2. _FILE works and strips whitespace/newlines
+            self.assertEqual(
+                S.read_secret_env("ADSB_LOL_API_KEY", {"ADSB_LOL_API_KEY_FILE": str(secret_file)}),
+                "file-secret-value-999",
+            )
+
+            # 3. When both NAME and NAME_FILE are set, NAME_FILE wins
+            self.assertEqual(
+                S.read_secret_env("ADSB_LOL_API_KEY", {
+                    "ADSB_LOL_API_KEY": "env-loser",
+                    "ADSB_LOL_API_KEY_FILE": str(secret_file),
+                }),
+                "file-secret-value-999",
+            )
+
+            # 4. Unreadable _FILE falls back gracefully to NAME (when set) or "" without leaking any secret value
+            logs = []
+            orig_log = S.log
+            try:
+                S.log = logs.append
+                val_fb = S.read_secret_env("ADSB_LOL_API_KEY", {
+                    "ADSB_LOL_API_KEY": "super-secret-env-do-not-log",
+                    "ADSB_LOL_API_KEY_FILE": str(d / "missing_secret"),
+                })
+                val_empty = S.read_secret_env("ADSB_LOL_API_KEY", {
+                    "ADSB_LOL_API_KEY_FILE": str(d / "missing_secret"),
+                })
+            finally:
+                S.log = orig_log
+            self.assertEqual(val_fb, "super-secret-env-do-not-log")
+            self.assertEqual(val_empty, "")
+            self.assertEqual(len(logs), 2)
+            self.assertIn("ADSB_LOL_API_KEY_FILE", logs[0])
+            self.assertIn("falling back to ADSB_LOL_API_KEY", logs[0])
+            self.assertNotIn("super-secret-env-do-not-log", logs[0])
+            self.assertIn("secret unset", logs[1])
+
+            # 5. Drive config env helper honors DRIVE_TOMTOM_KEY_FILE and DRIVE_HA_TOKEN_FILE over env vars
+            env_keys = ("DRIVE_TOMTOM_KEY", "DRIVE_TOMTOM_KEY_FILE", "DRIVE_HA_TOKEN", "DRIVE_HA_TOKEN_FILE")
+            saved = {k: os.environ.get(k) for k in env_keys}
+            try:
+                os.environ["DRIVE_TOMTOM_KEY"] = "env-tomtom"
+                os.environ["DRIVE_TOMTOM_KEY_FILE"] = str(tt_file)
+                os.environ["DRIVE_HA_TOKEN"] = "env-ha"
+                os.environ["DRIVE_HA_TOKEN_FILE"] = str(ha_file)
+                cfg = S._env_drive_config()
+                self.assertEqual(cfg["tomtom"]["key"], "tomtom-from-file-123")
+                self.assertEqual(cfg["ha"]["token"], "ha-token-from-file-456")
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

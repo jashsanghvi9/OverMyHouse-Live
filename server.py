@@ -1,9 +1,140 @@
 """Overhead flights: tiny stdlib server. Caches free ADS-B feeds, serves the page, keeps the watch list."""
-import html as html_lib, json, math, os, re, signal, threading, time, uuid, urllib.parse, urllib.request, urllib.error
+import html as html_lib, itertools, json, math, os, re, signal, threading, time, uuid, urllib.parse, urllib.request, urllib.error
+try:
+    import fcntl as _fcntl
+except ImportError:
+    _fcntl = None
 import dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib
 from collections import deque
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+
+
+def log(msg):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+
+
+def read_secret_env(name, env=None):
+    """Read a secret from <NAME>_FILE (e.g. Docker /run/secrets/...) or <NAME>.
+
+    If both are set, <NAME>_FILE wins. Never logs any secret value.
+    """
+    src = os.environ if env is None else env
+    file_var = f"{name}_FILE"
+    path_raw = (src.get(file_var) or "").strip()
+    if path_raw:
+        try:
+            return Path(path_raw).read_text("utf-8").strip()
+        except Exception as e:
+            fallback = (src.get(name) or "").strip()
+            log(
+                f"WARNING: {file_var} unreadable ({type(e).__name__}); "
+                + (f"falling back to {name}" if fallback else "secret unset")
+            )
+            return fallback
+    return (src.get(name) or "").strip()
+
+
+@contextmanager
+def _file_lock(path):
+    """Best-effort advisory POSIX file lock around read-merge-write cache saves."""
+    if _fcntl is None:
+        yield
+        return
+    lk = None
+    try:
+        lock_path = Path(f"{path}.lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lk = open(lock_path, "a", encoding="utf-8")
+        _fcntl.flock(lk.fileno(), _fcntl.LOCK_EX)
+    except Exception:
+        if lk is not None:
+            try:
+                lk.close()
+            except OSError:
+                pass
+        lk = None
+    try:
+        yield
+    finally:
+        if lk is not None:
+            try:
+                _fcntl.flock(lk.fileno(), _fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                lk.close()
+            except OSError:
+                pass
+
+
+_tmp_seq = itertools.count(1)
+
+
+def atomic_write_json(path, payload, *, indent=None, mode=None):
+    """Write JSON atomically via a unique per-process/thread/write temp file, cleaning up on error."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, indent=indent) if indent is not None else json.dumps(payload)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{next(_tmp_seq)}.tmp"
+    file_mode = 0o644 if mode is None else mode
+    fd = None
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, file_mode)
+        f = os.fdopen(fd, "w", encoding="utf-8")
+        fd = None
+        with f:
+            f.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _merge_disk_cache(path, snap, ttl_hit, ttl_miss, max_entries, now=None, key_norm=None):
+    """Re-read and merge disk cache entries with in-memory snap so concurrent writers don't wipe each other."""
+    now = time.time() if now is None else now
+    merged = {}
+    try:
+        if path.is_file():
+            raw = json.loads(path.read_text("utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    nk = key_norm(k) if key_norm else k
+                    if not nk or not isinstance(v, dict):
+                        continue
+                    t = float(v.get("t", 0))
+                    ttl = ttl_hit if v.get("data") else ttl_miss
+                    if now - t <= ttl:
+                        merged[nk] = v
+    except Exception:
+        pass
+    for k, v in snap.items():
+        if not isinstance(v, dict):
+            continue
+        t = float(v.get("t", 0))
+        ttl = ttl_hit if v.get("data") else ttl_miss
+        if now - t > ttl:
+            continue
+        prev = merged.get(k)
+        if prev is None or t >= float(prev.get("t", 0)):
+            merged[k] = v
+    if len(merged) > max_entries:
+        keep = sorted(merged.items(), key=lambda kv: float(kv[1].get("t", 0)), reverse=True)[:max_entries]
+        merged = dict(keep)
+    return merged
+
 
 def _require_coord(name):
     raw = os.environ.get(name, "").strip()
@@ -22,7 +153,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
 LOCAL_ADSB_URL = os.environ.get("LOCAL_ADSB_URL", "").strip()
 LOCAL_ADSB_ONLY = os.environ.get("LOCAL_ADSB_ONLY", "0").strip().lower() in ("1", "true", "yes")
-ADSB_LOL_API_KEY = os.environ.get("ADSB_LOL_API_KEY", "").strip()
+ADSB_LOL_API_KEY = read_secret_env("ADSB_LOL_API_KEY")
 
 
 def default_poll_sec(env, local_adsb_url=""):
@@ -113,10 +244,10 @@ radar_lock = threading.Lock()
 radar_cache = {"t": 0.0, "data": None, "error": None}
 HA_PUSH = os.environ.get("HA_PUSH", "0") == "1"
 HA_URL = os.environ.get("HA_URL", "")
-HA_TOKEN = os.environ.get("HA_TOKEN", "")
+HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.4.2 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.5.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -253,6 +384,12 @@ sse_clients = 0
 watch_life = {}      # watch_id -> {"saw_airborne": bool, "landed_at": float | None}
 dfw_flow_state = dfw_flow.infer_hub_flow(HUB)
 cache = {"t": 0.0, "source": None, "ok": False, "aircraft": {}, "error": None}
+sdr_stats = {
+    "prev_msgs": None, "prev_t": 0.0, "msg_rate": None,
+    "max_range_mi": None, "peak_range_mi": None,
+    "rssi_best": None, "rssi_avg": None,
+    "ac_total": 0, "ac_pos": 0,
+}
 trails = {}          # hex -> deque[(lat, lon, t)]
 overhead_log = []    # recent overhead passes within OVERHEAD_RADIUS_MI (newest/updated tracked in place)
 lookups = {}         # watch id -> {"t": float, "ac": raw or None}
@@ -260,10 +397,6 @@ sticky = 0
 poll_now = POLL_BASE_SEC   # current shared poll interval; backs off to 5-10 s on 429 or errors
 ok_streak = 0
 limited_flag = False
-
-
-def log(msg):
-    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
 
 
 if _RAW_PUBLIC_BASE_URL and not PUBLIC_BASE_URL:
@@ -379,6 +512,7 @@ def norm_ac(raw, flow=None, route_to=None):
     if em in ("none", ""):
         em = "emergency" if squawk == "7700" else "radio" if squawk == "7600" else "hijack" if squawk == "7500" else ""
     rssi = raw.get("rssi")
+    msgs = raw.get("messages")
     mil = is_military(raw, ac_type, callsign)
     biz = (not mil) and is_private_jet(ac_type, callsign)
     return {
@@ -389,6 +523,7 @@ def norm_ac(raw, flow=None, route_to=None):
         "mil": mil, "biz": biz,
         "squawk": squawk, "emergency": em,
         "rssi": round(float(rssi), 1) if isinstance(rssi, (int, float)) else None,
+        "msgs": int(msgs) if isinstance(msgs, (int, float)) and msgs >= 0 else None,
         "lat": lat, "lon": lon, "alt": alt, "ground": ground,
         "gs": round(gs) if isinstance(gs, (int, float)) else None,
         "track": round(track) if isinstance(track, (int, float)) else None,
@@ -416,6 +551,76 @@ def external_fetch_nm(radius_mi=None):
     return round((r_mi + EXTERNAL_COORD_PAD_MI) * NM_PER_MI)
 
 
+SDR_MAX_VALID_RANGE_MI = 450.0   # ignore corrupted/bogus ADS-B positions beyond realistic radio horizon
+
+
+def update_sdr_stats(data, lst, now=None):
+    """Compute live Local SDR receiver telemetry (message rate, max/peak range, RSSI summary)."""
+    now = time.time() if now is None else float(now)
+    raw_msgs = data.get("messages") if isinstance(data, dict) else None
+    msgs = int(raw_msgs) if isinstance(raw_msgs, (int, float)) and raw_msgs >= 0 else None
+    dists, rssis = [], []
+    ac_total = 0
+    ac_pos = 0
+    for raw in lst:
+        if not isinstance(raw, dict):
+            continue
+        la, lo = raw.get("lat"), raw.get("lon")
+        if isinstance(la, (int, float)) and isinstance(lo, (int, float)):
+            d_mi = haversine_mi(HOME_LAT, HOME_LON, la, lo)
+            if d_mi > SDR_MAX_VALID_RANGE_MI:
+                continue
+            ac_pos += 1
+            dists.append(d_mi)
+        ac_total += 1
+        r = raw.get("rssi")
+        if isinstance(r, (int, float)) and r > -49.0:
+            rssis.append(float(r))
+    max_r = round(max(dists), 1) if dists else None
+    rssi_best = round(max(rssis), 1) if rssis else None
+    rssi_avg = round(sum(rssis) / len(rssis), 1) if rssis else None
+    with lock:
+        rate = sdr_stats["msg_rate"]
+        if msgs is not None:
+            if sdr_stats["prev_msgs"] is not None:
+                dt = now - sdr_stats["prev_t"]
+                if dt >= 0.5:
+                    if msgs >= sdr_stats["prev_msgs"]:
+                        rate = round((msgs - sdr_stats["prev_msgs"]) / dt, 1)
+                    else:
+                        rate = None
+            sdr_stats["prev_msgs"] = msgs
+            sdr_stats["prev_t"] = now
+        peak = sdr_stats["peak_range_mi"]
+        if max_r is not None:
+            peak = max_r if peak is None else max(peak, max_r)
+        sdr_stats.update(
+            msg_rate=rate,
+            max_range_mi=max_r,
+            peak_range_mi=peak,
+            rssi_best=rssi_best,
+            rssi_avg=rssi_avg,
+            ac_total=ac_total,
+            ac_pos=ac_pos,
+        )
+
+
+def sdr_public():
+    """Public SDR telemetry snapshot for /api/state (None when using public ADS-B feeds)."""
+    if cache["source"] != "local-adsb":
+        return None
+    return {
+        "active": True,
+        "msg_rate": sdr_stats["msg_rate"],
+        "max_range_mi": sdr_stats["max_range_mi"],
+        "peak_range_mi": sdr_stats["peak_range_mi"],
+        "rssi_best": sdr_stats["rssi_best"],
+        "rssi_avg": sdr_stats["rssi_avg"],
+        "ac_total": sdr_stats["ac_total"],
+        "ac_pos": sdr_stats["ac_pos"],
+    }
+
+
 def fetch_area():
     global sticky
     global limited_flag
@@ -427,6 +632,7 @@ def fetch_area():
             if not isinstance(lst, list) and isinstance(data, dict):
                 lst = data.get("ac")
             if isinstance(lst, list):
+                update_sdr_stats(data, lst)
                 return "local-adsb", lst
         except Exception as e:
             err = f"local-adsb: {type(e).__name__}"
@@ -504,10 +710,7 @@ def load_settings():
 
 def save_settings(d):
     with settings_lock:
-        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = SETTINGS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d), "utf-8")
-        os.replace(tmp, SETTINGS_FILE)
+        atomic_write_json(SETTINGS_FILE, d)
         parsed = {"rot": float(d.get("rot", 0)) % 360,
                   "toll_pref": "no_tolls" if d.get("toll_pref") == "no_tolls" else "tolls"}
         _settings_cache.update(sig=_file_sig(SETTINGS_FILE), data=parsed)
@@ -552,8 +755,8 @@ def _env_drive_config():
     if p in DRIVE_PROVIDERS:
         cfg["provider"] = p
     cfg["ha"]["url"] = os.environ.get("DRIVE_HA_URL", "").strip().rstrip("/")
-    cfg["ha"]["token"] = os.environ.get("DRIVE_HA_TOKEN", "").strip()
-    cfg["tomtom"]["key"] = os.environ.get("DRIVE_TOMTOM_KEY", "").strip()
+    cfg["ha"]["token"] = read_secret_env("DRIVE_HA_TOKEN")
+    cfg["tomtom"]["key"] = read_secret_env("DRIVE_TOMTOM_KEY")
     return cfg
 
 
@@ -644,13 +847,7 @@ def load_drive_config():
 
 def save_drive_config(cfg):
     with drive_config_lock:
-        DRIVE_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = DRIVE_CONFIG_FILE.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(cfg, f)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, DRIVE_CONFIG_FILE)
+        atomic_write_json(DRIVE_CONFIG_FILE, cfg, mode=0o600)
         _drive_config_cache.update(sig=_file_sig(DRIVE_CONFIG_FILE), data=json.loads(json.dumps(cfg)))
     drive_wake.set()
 
@@ -902,10 +1099,7 @@ def load_watch():
 
 def save_watch(items):
     with watch_lock:
-        WATCH_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = WATCH_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(items, indent=1), "utf-8")
-        os.replace(tmp, WATCH_FILE)
+        atomic_write_json(WATCH_FILE, items, indent=1)
         _watch_cache.update(sig=_file_sig(WATCH_FILE), data=[dict(i) for i in items])
     notify_state()
 
@@ -1196,10 +1390,11 @@ def save_route_cache():
             _prune_route_cache_locked()
             snap = dict(route_mem)
             route_dirty = False
-        ROUTE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = ROUTE_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(snap), "utf-8")
-        os.replace(tmp, ROUTE_FILE)
+        with _file_lock(ROUTE_FILE):
+            merged = _merge_disk_cache(
+                ROUTE_FILE, snap, routes_lib.TTL_HIT, routes_lib.TTL_MISS, ROUTE_MEM_MAX
+            )
+            atomic_write_json(ROUTE_FILE, merged)
     except Exception as e:
         log(f"route cache save failed ({type(e).__name__})")
 
@@ -1441,10 +1636,12 @@ def save_owner_cache():
             _prune_owner_cache_locked()
             snap = dict(owner_mem)
             owner_dirty = False
-        OWNER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = OWNER_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(snap), "utf-8")
-        os.replace(tmp, OWNER_FILE)
+        with _file_lock(OWNER_FILE):
+            merged = _merge_disk_cache(
+                OWNER_FILE, snap, owners_lib.TTL_HIT, owners_lib.TTL_MISS, OWNER_MEM_MAX,
+                key_norm=owners_lib.valid_hex,
+            )
+            atomic_write_json(OWNER_FILE, merged)
     except Exception as e:
         log(f"owner cache save failed ({type(e).__name__})")
 
@@ -1876,6 +2073,7 @@ def build_state(compact=False):
             "default_radius_mi": DEFAULT_RADIUS_MI, "max_radius_mi": FETCH_RADIUS_MI,
             "overhead_radius_mi": OVERHEAD_RADIUS_MI,
             "source": cache["source"], "feed_ok": cache["ok"], "feed_error": cache["error"],
+            "sdr": sdr_public(),
             "age_s": round(now - cache["t"], 1) if cache["t"] > 0 else 0.0, "poll_s": poll_now, "now": now,
             "aircraft": out, "watched": watched,
             "overhead": recent_overhead_public(ac, hexes, now),

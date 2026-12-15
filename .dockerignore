@@ -18,6 +18,7 @@ ca_profile.xml
 __pycache__/
 *.pyc
 *.pyo
+*.lock
 .DS_Store
 AGENTS.md
 CLAUDE.md

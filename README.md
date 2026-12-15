@@ -68,7 +68,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.4.2
+  ghcr.io/jashsanghvi9/overmyhouse-live:1.5.0
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -117,7 +117,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `DEFAULT_RADIUS_MI` / `FETCH_RADIUS_MI` | `25` / `70` | Default display radius and upstream ADS-B fetch radius (miles). |
 | `OVERHEAD_RADIUS_MI` / `OVERHEAD_TTL_SEC` | `3.5` / `1800` | Radius (miles) and retention window (seconds) for the Recently Overhead log. |
 | `POLL_SEC` / `POLL_MAX_SEC` | `10` (`2` local) / `30` | Shared ADS-B poll interval (gentle 10s default on public feeds, 2s with `LOCAL_ADSB_URL`; backs off on HTTP 429 and pauses automatically when idle). |
-| `ADSB_LOL_API_KEY` | — | Optional `adsb.lol` feeder or ad-hoc API key (sent as `x-api-key` only to `api.adsb.lol` for higher daily quotas). |
+| `ADSB_LOL_API_KEY` *(or `_FILE`)* | — | Optional `adsb.lol` feeder or ad-hoc API key (sent as `x-api-key` only to `api.adsb.lol` for higher daily quotas). Also accepts `ADSB_LOL_API_KEY_FILE` (e.g. `/run/secrets/adsb_lol_api_key`). |
 | `LOCAL_ADSB_URL` | — | Optional home RTL-SDR receiver URL (`readsb` / `tar1090` / `ultrafeeder` / `piaware` `aircraft.json`). Automatically enables fast 2s local polling. |
 | `LOCAL_ADSB_ONLY` | `0` | Set to `1` with `LOCAL_ADSB_URL` to disable fallback to public feeds (100% local ADS-B reception). |
 | `UNITS` | `imperial` | Default display units: `imperial` (`ft`, `mi`, `kt`, `°F`) or `metric` (`m`, `km`, `km/h`, `°C`). Also toggleable live in **Controls**. |
@@ -127,7 +127,8 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `PUBLIC_BASE_URL` | — | Optional public origin (e.g. `https://example.com`) used for `og:url`, `og:image`, and same-origin checks. **Behind an HTTPS proxy, set `PUBLIC_BASE_URL`, otherwise `og:url`/`og:image` use `http://`.** Ignores request headers when set. |
 | `TRUST_PROXY` | `0` | Set to `1` only if you want `og:url` / `og:image` and the same-origin write check to accept `X-Forwarded-Host` and `X-Forwarded-Proto` from a trusted reverse proxy when `PUBLIC_BASE_URL` is unset. Off by default so forged forwarded headers are ignored. |
 | `SSE_MAX_CLIENTS` | `16` | Maximum simultaneous `/api/events` SSE browser streams accepted by the server. |
-| `HA_PUSH`, `HA_URL`, `HA_TOKEN` | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. |
+| `HA_PUSH`, `HA_URL`, `HA_TOKEN` *(or `_FILE`)* | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. `HA_TOKEN_FILE` also accepted. |
+| `*_FILE` (Docker secrets) | — | Optional file path (e.g. `/run/secrets/<name>`) for any secret env var (`ADSB_LOL_API_KEY_FILE`, `HA_TOKEN_FILE`, `DRIVE_TOMTOM_KEY_FILE`, `DRIVE_HA_TOKEN_FILE`). If both `NAME` and `NAME_FILE` are set, `NAME_FILE` wins and values are never logged. |
 
 </details>
 
@@ -174,7 +175,13 @@ Already running `ultrafeeder`, `readsb`, `tar1090`, or `piaware` / `dump1090-fa`
 - **tar1090:** `LOCAL_ADSB_URL=http://<receiver-ip>/tar1090/data/aircraft.json`
 - **PiAware / dump1090-fa:** `LOCAL_ADSB_URL=http://<receiver-ip>:8080/data/aircraft.json`
 
-When `LOCAL_ADSB_URL` is set, OverMyHouse automatically switches to a snappy **2 s** local poll interval and displays live RSSI signal strength. Add `LOCAL_ADSB_ONLY=1` if you never want it to fall back to public feeds.
+Want a one-command Docker stack that spins up **both** `ultrafeeder` and OverMyHouse pre-wired together (keeping OverMyHouse ~50 MB and read-only)? Use [`docker-compose.sdr.yml`](docker-compose.sdr.yml):
+
+```sh
+docker compose -f docker-compose.sdr.yml up -d
+```
+
+When `LOCAL_ADSB_URL` is active, OverMyHouse automatically switches to a snappy **2 s** local poll interval and unlocks **Local SDR UI telemetry**: a live **`LOCAL SDR`** HUD badge (`msg/s`, live & session-peak max reception range, avg RSSI) plus a color-coded **5-bar RSSI signal meter** and decoded message count in Flight Details. Add `LOCAL_ADSB_ONLY=1` if you never want it to fall back to public feeds.
 
 </details>
 
@@ -193,7 +200,7 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 ## 🔒 Privacy, Security & Good-Citizen Etiquette
 
 - **Privacy:** Your home coordinates stay on your server, except for map and radar tiles your browser loads and the optional drive-time feature. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km). Distance, bearing, and overhead calculations always use your exact local coordinates.
-- **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). Want to host a hardened, stateless public demo like [overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com)? See **[Running a Public Demo (`docs/public-demo.md`)](docs/public-demo.md)**.
+- **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). All frontend asset and API URLs are relative, so hosting under a reverse-proxy sub-path (e.g. `https://host/flights/` with Traefik `StripPrefix` or Nginx `location /flights/`) works out of the box — redirect the bare path without a trailing slash (`/flights` → `/flights/`, e.g. Nginx `location = /flights { return 301 /flights/; }` or Traefik `RedirectRegex`) so relative URLs resolve cleanly. Note that `og:url`/`og:image` link previews still use the origin root (`PUBLIC_BASE_URL` accepts `scheme://host[:port]`). Want to host a hardened, stateless public demo like [overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com)? See **[Running a Public Demo (`docs/public-demo.md`)](docs/public-demo.md)**.
 - **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
 - **Respect community aviation feeds & ODbL attribution:** OverMyHouse queries free community-run services (`adsb.lol` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/), `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It uses a gentle 10 s shared poll across all open tabs (with 30 fps client dead-reckoning), backs off on HTTP 429, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). If you run 24/7, set `ADSB_LOL_API_KEY` (free feeder/ad-hoc key) or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
 

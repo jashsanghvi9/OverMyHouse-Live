@@ -1,0 +1,71 @@
+# Companion Docker Compose stack: local RTL-SDR (ultrafeeder) + OverMyHouse UI.
+#
+# Keeps OverMyHouse ~50 MB and read-only while pairing seamlessly with a local
+# USB RTL-SDR dongle via sdr-enthusiasts' ultrafeeder on a shared private network.
+#
+# Usage:
+#   cp .env.example .env    # set HOME_LAT, HOME_LON (and optional HOME_AIRPORT_CODE)
+#   docker compose -f docker-compose.sdr.yml up -d
+#
+# Note: requires a USB RTL-SDR dongle + 1090 MHz antenna attached to the Docker host.
+
+services:
+  ultrafeeder:
+    image: ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest-build-1002
+    container_name: ultrafeeder
+    hostname: ultrafeeder
+    restart: unless-stopped
+    device_cgroup_rules:
+      - "c 189:* rwm"
+    devices:
+      # Tip (least privilege): passing all of /dev/bus/usb exposes every host USB device to this container.
+      # Prefer narrowing to your single RTL-SDR device from `lsusb` (Bus BBB Device DDD), for example:
+      #   - /dev/bus/usb/001/004:/dev/bus/usb/001/004
+      - /dev/bus/usb:/dev/bus/usb
+    environment:
+      - LAT=${HOME_LAT:?set HOME_LAT in .env}
+      - LONG=${HOME_LON:?set HOME_LON in .env}
+      - ALT=${HOME_ELEV_M:-200}m
+      - READSB_DEVICE_TYPE=rtlsdr
+      - READSB_RTLSDR_DEVICE=0
+      - READSB_GAIN=autogain
+      - READSB_RX_LOCATION_ACCURACY=2
+      - READSB_STATS_RANGE=true
+      # Optional: add your own community feeder lines (adsb.lol, adsb.fi, airplanes.live):
+      # - ULTRAFEEDER_CONFIG=adsb,feed.adsb.lol,30004,beast_reduce_plus_out
+    tmpfs:
+      - /run:exec,size=256M
+      - /tmp:size=128M
+      - /var/log:size=32M
+    networks:
+      - adsb_net
+
+  overmyhouse:
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.5.0
+    container_name: overmyhouse
+    restart: unless-stopped
+    depends_on:
+      - ultrafeeder
+    ports:
+      - "${HOST_PORT:-8795}:8080"
+    env_file:
+      - .env
+    environment:
+      LOCAL_ADSB_URL: "http://ultrafeeder:80/data/aircraft.json"
+      LOCAL_ADSB_ONLY: "1"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 100m
+    networks:
+      - adsb_net
+
+networks:
+  adsb_net:
+    driver: bridge

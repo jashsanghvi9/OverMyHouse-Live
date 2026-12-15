@@ -4,7 +4,7 @@ Fetches the public CelesTrak 'visual' GP JSON at most twice daily (12h TTL),
 extracts curated iconic naked-eye spacecraft (ISS, Tiangong, Hubble), and
 persists them atomically to DATA_DIR/satellites.json so restarts stay warm.
 """
-import json, os, threading, time, urllib.request
+import itertools, json, os, threading, time, urllib.request
 from pathlib import Path
 
 CELESTRAK_URL = "https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=json"
@@ -89,15 +89,34 @@ def _load_disk(data_dir):
     return 0.0, []
 
 
+_tmp_seq = itertools.count(1)
+
+
 def _save_disk(data_dir, fetched_at, sats):
+    tmp = None
+    fd = None
     try:
         p = _cache_path(data_dir)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(f".json.tmp.{os.getpid()}")
-        tmp.write_text(json.dumps({"fetched_at": fetched_at, "satellites": sats}), "utf-8")
+        text = json.dumps({"fetched_at": fetched_at, "satellites": sats})
+        tmp = p.parent / f".{p.name}.{os.getpid()}.{threading.get_ident()}.{next(_tmp_seq)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        f = os.fdopen(fd, "w", encoding="utf-8")
+        fd = None
+        with f:
+            f.write(text)
         os.replace(tmp, p)
     except Exception:
-        pass
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _default_get(url, ua, timeout=10.0):

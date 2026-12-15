@@ -323,7 +323,7 @@ async function refreshRadarLayer() {
   const reqId = ++radarReqId;
   if (radarProvider === 'rainviewer') {
     try {
-      const r = await fetch('/api/radar', { cache: 'no-store' });
+      const r = await fetch('api/radar', { cache: 'no-store' });
       const d = r.ok ? await r.json() : null;
       if (reqId !== radarReqId || !radarOn) return;
       if (d && d.ok && d.tile_url) {
@@ -448,11 +448,22 @@ function render(d) {
   for (const [hx, mk] of markers) mk._a = acByHex.get(hx);
   followWatched(d);
   const hc = hubCode();
-  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${landing && hc ? `<span class="hud-pill amber"><b>${landing}</b> ${esc(hc)} approach</span>` : ''}<span class="hud-pill">${SkyMath.fmtDist(radiusMi, units, { round: true })}</span>`;
+  let sdrPill = '';
+  if (d.sdr && d.sdr.active) {
+    const bits = [];
+    if (d.sdr.msg_rate != null) bits.push(`${Math.round(d.sdr.msg_rate)} msg/s`);
+    if (d.sdr.max_range_mi != null) bits.push(`max ${SkyMath.fmtDist(d.sdr.max_range_mi, units, { round: true })}`);
+    const tipBits = ['Local RTL-SDR receiver'];
+    if (d.sdr.peak_range_mi != null) tipBits.push(`session peak ${SkyMath.fmtDist(d.sdr.peak_range_mi, units)}`);
+    if (d.sdr.rssi_avg != null) tipBits.push(`avg RSSI ${d.sdr.rssi_avg} dBFS`);
+    if (d.sdr.ac_total) tipBits.push(`${d.sdr.ac_total} heard (${d.sdr.ac_pos} with pos)`);
+    sdrPill = `<span class="hud-pill sdr" title="${esc(tipBits.join(' · '))}"><b>Local SDR</b>${bits.length ? ` · ${esc(bits.join(' · '))}` : ''}</span>`;
+  }
+  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${landing && hc ? `<span class="hud-pill amber"><b>${landing}</b> ${esc(hc)} approach</span>` : ''}<span class="hud-pill">${SkyMath.fmtDist(radiusMi, units, { round: true })}</span>${sdrPill}`;
   const sumEl = $('summary');
   if (sumEl._html !== sumHtml) { sumEl.innerHTML = sumHtml; sumEl._html = sumHtml; }
   const f = $('feed');
-  const srcLbl = d.source === 'adsb.lol' ? 'adsb.lol (ODbL)' : (d.source === 'local-adsb' ? 'Local ADS-B' : d.source);
+  const srcLbl = d.source === 'adsb.lol' ? 'adsb.lol (ODbL)' : (d.source === 'local-adsb' ? 'Local SDR' : d.source);
   f.textContent = d.feed_ok ? `Live · ${srcLbl}` : `Feed problem, showing last data (${d.feed_error || 'unknown'})`;
   f.classList.toggle('bad', !d.feed_ok);
   renderCards(d.watched, d.drive, acByHex);
@@ -562,6 +573,15 @@ $('recent-list').addEventListener('click', (e) => {
   openDetail({ ...p, _historical: true });
 });
 
+function renderRssiSignal(rssi, msgs) {
+  if (rssi == null) return '';
+  const lvl = rssi >= -6 ? 5 : rssi >= -12 ? 4 : rssi >= -18 ? 3 : rssi >= -25 ? 2 : 1;
+  const qual = lvl >= 4 ? 'Strong' : lvl === 3 ? 'Good' : lvl === 2 ? 'Fair' : 'Weak';
+  const bars = [1, 2, 3, 4, 5].map((i) => `<i${i <= lvl ? ' class="on"' : ''}></i>`).join('');
+  const msgTxt = msgs != null ? ` <span class="rssi-meta">· ${fmt(msgs)} msgs</span>` : '';
+  return `<span class="rssi-row"><span class="rssi-bars lvl-${lvl}" aria-hidden="true">${bars}</span><b>${rssi} dBFS</b> <span class="rssi-qual lvl-${lvl}">${qual}</span>${msgTxt}</span>`;
+}
+
 function renderFlightDetail(a) {
   if (!a) return;
   const w = findWatchedEntry(a);
@@ -637,7 +657,7 @@ function renderFlightDetail(a) {
     ${hc ? row(`To ${hc}`, dfwVal) : ''}
     ${aircraftVal ? row('Aircraft', aircraftVal) : ''}
     ${row('Tail / Hex', [a.reg, a.hex].filter(Boolean).join(' · '))}
-    ${a.rssi != null ? row('Signal', `${a.rssi} dBFS (local SDR)`) : ''}
+    ${a.rssi != null ? row('Signal', renderRssiSignal(a.rssi, a.msgs)) : ''}
     ${sqVal ? row('Squawk', sqVal, a.emergency ? 'alert' : '') : ''}
     ${a.hint && a.hint.hint ? row('Near a field', `${esc(hintText(a.hint))}. ${esc(a.hint.note || '')}`, 'guess') : ''}
   </dl>`;
@@ -751,7 +771,7 @@ async function fetchSelectedTrack(hex) {
   if (!hex) return;
   selectedTrackAt = performance.now();
   try {
-    const r = await fetch(`/api/track/${encodeURIComponent(hex)}`, { cache: 'no-store' });
+    const r = await fetch(`api/track/${encodeURIComponent(hex)}`, { cache: 'no-store' });
     if (!r.ok) return;
     const tr = await r.json();
     if (selectedHex !== hex) return;
@@ -895,16 +915,16 @@ $('detail-actions').addEventListener('click', async (e) => {
   if (act === 'watch' && btn.dataset.q) {
     btn.disabled = true;
     try {
-      await api('POST', '/api/watch', { query: btn.dataset.q, label: '' });
-      const d = await (await fetch('/api/state', { cache: 'no-store' })).json();
+      await api('POST', 'api/watch', { query: btn.dataset.q, label: '' });
+      const d = await (await fetch('api/state', { cache: 'no-store' })).json();
       recvAt = performance.now(); lastState = d;
       render(d); Sky.update(d, recvAt); Fpv.update(d, recvAt);
     } catch (_) { btn.disabled = false; }
   } else if (act === 'unwatch' && btn.dataset.id) {
     btn.disabled = true;
     try {
-      await api('DELETE', `/api/watch/${btn.dataset.id}`);
-      const d = await (await fetch('/api/state', { cache: 'no-store' })).json();
+      await api('DELETE', `api/watch/${btn.dataset.id}`);
+      const d = await (await fetch('api/state', { cache: 'no-store' })).json();
       recvAt = performance.now(); lastState = d;
       render(d); Sky.update(d, recvAt); Fpv.update(d, recvAt);
     } catch (_) { btn.disabled = false; }
@@ -1164,7 +1184,7 @@ function applyState(raw) {
 
 async function fetchMeta() {
   try {
-    const r = await fetch('/api/meta', { cache: 'no-store' });
+    const r = await fetch('api/meta', { cache: 'no-store' });
     if (!r.ok) return;
     metaCache = await r.json();
     const isRo = Boolean(metaCache.read_only);
@@ -1180,7 +1200,7 @@ let pollTimer = 0, sse = null, sseFailures = 0;
 async function poll() {
   clearTimeout(pollTimer);
   try {
-    const url = metaCache ? '/api/state?compact=1' : '/api/state';
+    const url = metaCache ? 'api/state?compact=1' : 'api/state';
     const r = await fetch(url, { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status);
     applyState(await r.json());
@@ -1194,7 +1214,7 @@ async function poll() {
 function startStream() {
   if (typeof EventSource === 'undefined') { poll(); return; }
   if (sse) { try { sse.close(); } catch (_) {} sse = null; }
-  const es = new EventSource('/api/events');
+  const es = new EventSource('api/events');
   sse = es;
   es.addEventListener('state', (ev) => {
     sseFailures = 0;
@@ -1284,7 +1304,7 @@ setRadarProvider(radarProvider, false);
 for (const [id, v] of [['t-tolls', 'tolls'], ['t-no', 'no_tolls']]) {
   $(id).addEventListener('click', () => {
     if (document.body.classList.contains('demo-mode') && document.body.classList.contains('read-only')) return;
-    api('POST', '/api/settings', { toll_pref: v }).then(() => {
+    api('POST', 'api/settings', { toll_pref: v }).then(() => {
       $('t-tolls').setAttribute('aria-pressed', String(v === 'tolls'));
       $('t-no').setAttribute('aria-pressed', String(v === 'no_tolls'));
     }).catch(() => {});
@@ -1295,7 +1315,7 @@ let rotTimer = 0;
 $('rot').addEventListener('input', (e) => {
   if (document.body.classList.contains('demo-mode') && document.body.classList.contains('read-only')) return;
   rotOverride = Number(e.target.value); rotServer = rotOverride; applyRot(); updateKioskLink(); clearTimeout(rotTimer);
-  rotTimer = setTimeout(() => { api('POST', '/api/settings', { rot: rotOverride }).then(() => { rotOverride = null; updateKioskLink(); }).catch(() => {}); }, 400);
+  rotTimer = setTimeout(() => { api('POST', 'api/settings', { rot: rotOverride }).then(() => { rotOverride = null; updateKioskLink(); }).catch(() => {}); }, 400);
 });
 
 // keyboard shortcuts (ignored while typing or in kiosk mode)
@@ -1341,9 +1361,9 @@ $('watch-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = $('form-error'); err.hidden = true;
   try {
-    await api('POST', '/api/watch', { query: $('q').value, label: $('label').value });
+    await api('POST', 'api/watch', { query: $('q').value, label: $('label').value });
     $('q').value = ''; $('label').value = '';
-    const d = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    const d = await (await fetch('api/state', { cache: 'no-store' })).json();
     recvAt = performance.now(); lastState = d;
     render(d); Sky.update(d, recvAt); Fpv.update(d, recvAt);
   } catch (ex) { err.textContent = ex.message; err.hidden = false; }
@@ -1351,8 +1371,8 @@ $('watch-form').addEventListener('submit', async (e) => {
 $('cards').addEventListener('click', async (e) => {
   const del = e.target.closest('button[data-id]');
   if (del) {
-    await api('DELETE', `/api/watch/${del.dataset.id}`);
-    const d = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    await api('DELETE', `api/watch/${del.dataset.id}`);
+    const d = await (await fetch('api/state', { cache: 'no-store' })).json();
     recvAt = performance.now(); lastState = d;
     render(d); Sky.update(d, recvAt); Fpv.update(d, recvAt);
     return;
@@ -1395,7 +1415,7 @@ function fillDrive(c) {
   driveGroups();
 }
 async function loadDrive() {
-  const r = await fetch('/api/drive-config', { cache: 'no-store' });
+  const r = await fetch('api/drive-config', { cache: 'no-store' });
   if (!r.ok) throw new Error('Could not load the drive settings');
   return r.json();
 }
@@ -1424,7 +1444,7 @@ $('drive-form').addEventListener('submit', async (e) => {
   if ($('tt-key').value.trim()) body.tomtom.key = $('tt-key').value.trim();
   st.textContent = 'Saving…';
   try {
-    let c = await api('POST', '/api/drive-config', body);
+    let c = await api('POST', 'api/drive-config', body);
     fillDrive(c);
     if (c.provider !== 'none') {
       st.textContent = 'Saved. Checking the source…';
@@ -1480,7 +1500,7 @@ function renderSatellitesOnMap() {
 async function fetchSatellites() {
   if (qs.get('stars') === '0' || typeof SkySats === 'undefined') return;
   try {
-    const r = await fetch('/api/satellites', { cache: 'no-store' });
+    const r = await fetch('api/satellites', { cache: 'no-store' });
     if (!r.ok) return;
     const d = await r.json();
     if (d && Array.isArray(d.satellites)) {
