@@ -424,6 +424,45 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(fn["phase"], "final")
         self.assertTrue(fn["landing_dfw"])
 
+    def test_touchdown_eta_physics_downwind_descent_decel_and_elevation(self):
+        import dfw_flow
+        # 1. High-altitude downwind close to DFW (e.g. 11,675 ft, 243 kt, flying north on south flow):
+        #    must account for downwind extension + base + final + deceleration + descent floor (>= 10 min, never 4 min)
+        hi_dw = dfw_flow.classify_dfw_approach(32.92, -96.90, 11675, 243, 355, -800, flow="south", route_to="DFW")
+        self.assertEqual(hi_dw["phase"], "downwind")
+        self.assertGreaterEqual(hi_dw["eta_min"], 10)
+        self.assertLessEqual(hi_dw["eta_min"], 18)
+
+        # 2. High cruise inbound far out (24,000 ft, 420 kt, ~55 mi north of DFW):
+        #    descent floor keeps ETA realistic (>= 14 min) even at high groundspeed
+        hi_in = dfw_flow.classify_dfw_approach(33.70, -97.04, 24000, 420, 180, -1200, flow="south", route_to="DFW")
+        self.assertEqual(hi_in["phase"], "inbound")
+        self.assertGreaterEqual(hi_in["eta_min"], 14)
+
+        # 3. Opposite-end inbound (approaching from south while landing south -> must fly around to north approach):
+        #    adds turn-around pad so ETA exceeds straight-line approach from the same distance on the approach side
+        opp = dfw_flow.classify_dfw_approach(32.65, -97.04, 7000, 230, 0, -700, flow="south", route_to="DFW")
+        same = dfw_flow.classify_dfw_approach(33.15, -97.04, 7000, 230, 180, -700, flow="south", route_to="DFW")
+        self.assertEqual(opp["phase"], "inbound")
+        self.assertGreater(opp["eta_min"], same["eta_min"])
+
+        # 4. Short final (2 mi out, 140 kt, 1,200 ft MSL -> 1 min, accurate and not inflated)
+        sf = dfw_flow.classify_dfw_approach(32.93, -97.04, 1200, 140, 176, -700, flow="south")
+        self.assertEqual(sf["phase"], "final")
+        self.assertIn(sf["eta_min"], (1, 2))
+
+        # 5. Slow GA aircraft (95 kt, ~5 mi final, 1,800 ft -> ~3 min, never artificially sped up to 145 kt)
+        ga = dfw_flow.classify_dfw_approach(32.97, -97.04, 1800, 95, 176, -500, flow="south")
+        self.assertEqual(ga["phase"], "final")
+        self.assertEqual(ga["eta_min"], 3)
+
+        # 6. High-elevation hub (DEN at 5,434 ft MSL): plane at 6,500 ft MSL on ~3 mi final is only ~1,066 ft AGL,
+        #    so ETA must stay 1-2 min instead of being penalized for MSL altitude
+        den = {"code": "DEN", "lat": 39.8561, "lon": -104.6737, "name": "Denver Intl", "runway_hdg": 170.0, "elev_ft": 5434}
+        den_fin = dfw_flow.classify_hub_approach(39.90, -104.68, 6500, 145, 170, -700, hub=den, flow={"final_hdg": 170.0})
+        self.assertEqual(den_fin["phase"], "final")
+        self.assertIn(den_fin["eta_min"], (1, 2))
+
     def test_watch_landed_and_stale_lifecycle(self):
         S.watch_life.clear()
         item = {"id": "aa11bb22", "query": "EK221", "label": "Mom", "added": 1000}

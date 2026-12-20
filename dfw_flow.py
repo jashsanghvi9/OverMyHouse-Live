@@ -6,7 +6,7 @@ wind/traffic approach classification for any user-configured home airport worldw
 import math
 
 DFW_LAT, DFW_LON = 32.8998, -97.0403
-DFW_HUB = {"code": "DFW", "lat": DFW_LAT, "lon": DFW_LON, "name": "Dallas/Fort Worth", "runway_hdg": 176.0}
+DFW_HUB = {"code": "DFW", "lat": DFW_LAT, "lon": DFW_LON, "name": "Dallas/Fort Worth", "runway_hdg": 176.0, "elev_ft": 607}
 
 # Primary DFW north-south parallel runways (FAA / OurAirports runway ends: north end [17/18], south end [35/36])
 DFW_RUNWAYS = [
@@ -174,6 +174,44 @@ def infer_hub_flow(hub, wx_stations=None, aircraft=None):
     }
 
 
+def _estimate_touchdown_eta_min(d_hub, along_mi, abs_cross, alt, gs, phase, hub_elev_ft=0.0, final_hdg_known=False):
+    """Estimate realistic runway touchdown ETA in minutes (excluding taxi-in).
+
+    Accounts for pattern track distance (downwind extension + base + final, or
+    opposite-end turn-around), approach deceleration over the inner 15 mi toward
+    ~145 kt final speed, and a minimum altitude-descent time floor above field
+    elevation.
+    """
+    gs_f = float(gs)
+    if gs_f <= 0:
+        return None
+    alt_agl = max(0.0, float(alt) - float(hub_elev_ft or 0.0)) if alt is not None else 0.0
+    along = float(along_mi) if along_mi is not None else 0.0
+    cross = float(abs_cross or 0.0)
+    if phase == "final":
+        track_mi = max(0.0, float(d_hub))
+    elif phase == "base":
+        track_mi = max(float(d_hub) + 2.0, max(0.0, along) + cross * 0.9)
+    elif phase == "downwind":
+        turn_out = max(12.0, along + 2.5, min(18.0, (alt_agl / 1000.0) * 1.6))
+        track_mi = max(2.5, turn_out - along) + cross * 0.9 + turn_out
+    else:
+        track_mi = float(d_hub)
+        if final_hdg_known and along_mi is not None and along < -2.0:
+            track_mi += 12.0
+        elif d_hub >= 12.0 and alt_agl >= 4000.0:
+            track_mi += 3.0
+
+    approach_mi = min(track_mi, 15.0)
+    outer_mi = max(0.0, track_mi - approach_mi)
+    final_kt = min(gs_f, 145.0)
+    approach_kt = 0.5 * (gs_f + final_kt) if track_mi > 3.0 else gs_f
+    eta_dist_min = ((outer_mi / (gs_f * 1.15078)) + (approach_mi / (approach_kt * 1.15078))) * 60.0
+
+    eta_alt_min = (min(alt_agl, 12000.0) / 1150.0) + (max(0.0, alt_agl - 12000.0) / 1600.0)
+    return max(0, round(max(eta_dist_min, eta_alt_min)))
+
+
 def classify_dfw_approach(lat, lon, alt, gs, track, vrate, flow="south", route_to=None, ground=False):
     """Classify an aircraft's DFW arrival phase, landing flag, and approach-adjusted ETA."""
     return classify_hub_approach(lat, lon, alt, gs, track, vrate, hub=DFW_HUB, flow=flow, route_to=route_to, ground=ground)
@@ -213,7 +251,8 @@ def classify_hub_approach(lat, lon, alt, gs, track, vrate, hub=None, flow=None, 
         final_hdg = float(hub["runway_hdg"]) % 360.0
 
     phase = ""
-    extra_mi = 0.0
+    along_mi = None
+    abs_cross = 0.0
 
     if final_hdg is not None:
         downwind_hdg = (final_hdg + 180.0) % 360.0
@@ -234,11 +273,9 @@ def classify_hub_approach(lat, lon, alt, gs, track, vrate, hub=None, flow=None, 
             phase = "final"
         elif d_hub <= 28 and alt < 12000 and desc_or_level and on_approach_side and 3.0 <= abs_cross <= 20.0 and _angdiff(track, base_hdg) <= 50:
             phase = "base"
-            extra_mi = 4.0
         elif (d_hub <= 26 and 2000 <= alt <= 13500 and (descending or (known_hub and desc_or_level))
               and 3.0 <= abs_cross <= 18.0 and _angdiff(track, downwind_hdg) <= 28 and along_mi <= 18.0):
             phase = "downwind"
-            extra_mi = 11.0
         elif direct_toward:
             phase = "inbound"
     elif direct_toward:
@@ -253,6 +290,10 @@ def classify_hub_approach(lat, lon, alt, gs, track, vrate, hub=None, flow=None, 
 
     eta = None
     if gs and gs > 60 and toward:
-        eta = max(0, round((d_hub + extra_mi) / (gs * 1.15078) * 60))
+        eta = _estimate_touchdown_eta_min(
+            d_hub, along_mi, abs_cross, alt, gs, phase,
+            hub_elev_ft=hub.get("elev_ft") or 0.0,
+            final_hdg_known=final_hdg is not None,
+        )
 
     return {"d_dfw": d_hub, "toward_dfw": toward, "landing_dfw": landing, "eta_min": eta, "phase": phase}

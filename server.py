@@ -302,7 +302,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/2.0.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/2.0.1 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -377,7 +377,13 @@ def build_hub_config(env, home_lat, home_lon):
         name = (env.get("HOME_AIRPORT_NAME") or (preset["name"] if preset else code)).strip()[:60]
         hdg_s = (env.get("HOME_AIRPORT_RUNWAY_HDG") or "").strip()
         rwy_hdg = float(hdg_s) % 360.0 if hdg_s else (preset["runway_hdg"] if preset else None)
-        hub = {"code": code, "lat": lat, "lon": lon, "name": name, "runway_hdg": rwy_hdg}
+        raw_elev = (env.get("HOME_ELEV_M") or "").strip()
+        try:
+            elev_m = float(raw_elev) if raw_elev else 200.0
+            elev_ft = round(elev_m * 3.28084) if math.isfinite(elev_m) else 0
+        except ValueError:
+            elev_ft = 0
+        hub = {"code": code, "lat": lat, "lon": lon, "name": name, "runway_hdg": rwy_hdg, "elev_ft": elev_ft}
         return hub, {hub["code"]: (lat, lon, name)}
     # No HOME_AIRPORT_CODE set: auto-enable DFW preset only when HOME_LAT/LON is in the DFW Metroplex
     if dfw_flow._haversine_mi(home_lat, home_lon, DFW_LAT, DFW_LON) <= 60.0:

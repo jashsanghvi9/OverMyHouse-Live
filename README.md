@@ -87,7 +87,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:2.0.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:2.0.1
 ```
 
 ### Option C: Unraid (Community Applications)

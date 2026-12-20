@@ -29,7 +29,7 @@ Save as `docker-compose.demo.yml` (contains no secrets — attach only your reve
 ```yaml
 services:
   overmyhouse-demo:
-    image: ghcr.io/jashsanghvi9/overmyhouse-live:2.0.0
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:2.0.1
     container_name: overmyhouse-demo
     restart: unless-stopped
     user: "1000:1000"
