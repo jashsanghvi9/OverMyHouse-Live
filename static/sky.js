@@ -607,7 +607,7 @@ const Sky = (() => {
       const { a, p, w, isSel, alpha, color, x, y, size } = it;
       const nameBase = w ? `${w.label || w.query} · ${a.callsign || a.hex}` : (a.callsign || a.reg || a.hex);
       const name = a.emergency ? `${nameBase} [${a.squawk || 'EMERG'}]` : nameBase;
-      const rte = a.route && a.route.short ? (a.route.uncertain ? `${a.route.short}?` : a.route.short) : '';
+      const rte = a.route && a.route.short && !a.route.uncertain ? a.route.short : '';
       const own = (!rte || a.biz) && a.owner && (a.owner.short || a.owner.name) ? (a.owner.short || a.owner.name) : '';
       const ga = !own && a.ga ? [a.reg, a.type].filter(Boolean).join(' · ') : '';
       const hint = a.hint && a.hint.hint ? `${a.hint.hint} (guess)` : '';

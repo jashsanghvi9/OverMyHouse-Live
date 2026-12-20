@@ -1,7 +1,7 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 RUN useradd --create-home --uid 1000 app && mkdir -p /data && chown app:app /data
 WORKDIR /app
-COPY server.py routes.py http_pool.py dfw_flow.py owners.py satellites.py nearby_airports.json world_airports.json .
+COPY server.py airspace.py routes.py http_pool.py dfw_flow.py owners.py satellites.py nearby_airports.json world_airports.json .
 COPY static ./static
 USER app
 EXPOSE 8080

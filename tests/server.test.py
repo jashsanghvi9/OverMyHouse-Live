@@ -1673,6 +1673,984 @@ class PortabilityConfigTests(unittest.TestCase):
                     else:
                         os.environ[k] = v
 
+    def test_tail_view_enabled_flag_demo_guard_csp_and_vendored_maplibre(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        orig_ce, orig_demo = S.TAIL_VIEW_ENABLED, S.DEMO_MODE
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def get_csp(path):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", path)
+            r = c.getresponse(); r.read()
+            hdr = r.getheader("Content-Security-Policy", "")
+            c.close()
+            return r.status, hdr
+
+        try:
+            # 1. Off by default: bare / keeps original strict CSP_BASE (no openfreemap/s3/blob workers)
+            S.TAIL_VIEW_ENABLED = False
+            S.DEMO_MODE = False
+            self.assertFalse(S.tail_view_enabled())
+            self.assertFalse(S.build_meta()["tail_view_enabled"])
+            st, csp_bare = get_csp("/")
+            self.assertEqual(st, 200)
+            self.assertEqual(csp_bare, S.CSP_BASE)
+            self.assertNotIn("tiles.openfreemap.org", csp_bare)
+            self.assertNotIn("s3.amazonaws.com", csp_bare)
+            self.assertNotIn("worker-src", csp_bare)
+
+            # 1b. Non-demo ?tail=1 enables scoped tile CSP for that page load
+            st, csp_qs = get_csp("/?tail=1")
+            self.assertEqual(st, 200)
+            self.assertIn("https://tiles.openfreemap.org", csp_qs)
+            self.assertIn("https://s3.amazonaws.com/elevation-tiles-prod/", csp_qs)
+            self.assertIn("worker-src 'self' blob:", csp_qs)
+
+            # 2. Enabled via env TAIL_VIEW_ENABLED=1 (and DEMO_MODE off)
+            S.TAIL_VIEW_ENABLED = True
+            S.DEMO_MODE = False
+            self.assertTrue(S.tail_view_enabled())
+            self.assertTrue(S.build_meta()["tail_view_enabled"])
+            st, csp_home = get_csp("/")
+            self.assertEqual(st, 200)
+            self.assertIn("https://tiles.openfreemap.org", csp_home)
+            self.assertIn("https://s3.amazonaws.com/elevation-tiles-prod/", csp_home)
+            self.assertIn("worker-src 'self' blob:", csp_home)
+            for forbidden in ("mapbox", "cesium", "googleapis.com/v1/3dtiles", "tile.googleapis.com"):
+                self.assertNotIn(forbidden, csp_home.lower())
+
+            # 3. Graduated ON in DEMO_MODE=1 when TAIL_VIEW_ENABLED=True (scoped CSP); opt-out TAIL_VIEW_ENABLED=False keeps CSP_BASE
+            S.TAIL_VIEW_ENABLED = True
+            S.DEMO_MODE = True
+            self.assertTrue(S.tail_view_enabled())
+            self.assertTrue(S.build_meta()["tail_view_enabled"])
+            for p in ("/", "/?tail=1"):
+                st, csp_demo = get_csp(p)
+                self.assertEqual(st, 200)
+                self.assertEqual(csp_demo, S.CSP)
+            S.TAIL_VIEW_ENABLED = False
+            self.assertFalse(S.tail_view_enabled())
+            for p in ("/", "/?tail=1"):
+                st, csp_demo_off = get_csp(p)
+                self.assertEqual(st, 200)
+                self.assertEqual(csp_demo_off, S.CSP_BASE)
+        finally:
+            S.TAIL_VIEW_ENABLED, S.DEMO_MODE = orig_ce, orig_demo
+            srv.shutdown(); srv.server_close()
+
+        # 4. Lazy-loaded: index.html must not eagerly download MapLibre or cockpit.js
+        root_dir = Path(__file__).resolve().parent.parent
+        index_html = (root_dir / "static" / "index.html").read_text("utf-8")
+        self.assertNotIn("maplibre", index_html.lower())
+        self.assertNotIn("cockpit.js", index_html.lower())
+
+        # 5. Vendored MapLibre GL JS v5 + BSD-3 license + cockpit.js exist and stay free-only
+        vendor_dir = root_dir / "static" / "vendor"
+        self.assertTrue((vendor_dir / "maplibre-gl.js").is_file())
+        self.assertTrue((vendor_dir / "maplibre-gl.css").is_file())
+        lic = (vendor_dir / "MAPLIBRE-LICENSE.txt").read_text("utf-8")
+        self.assertIn("MapLibre", lic)
+        cockpit_js = (root_dir / "static" / "cockpit.js").read_text("utf-8")
+        self.assertIn("https://tiles.openfreemap.org/styles/liberty", cockpit_js)
+        self.assertIn("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", cockpit_js)
+        self.assertIn("OpenFreeMap", cockpit_js)
+        self.assertIn("OpenStreetMap", cockpit_js)
+
+
+    def test_tail_query_opt_in_opt_out_and_demo_env_guard(self):
+        """?tail=1 opts in to the tile CSP when TAIL_VIEW_ENABLED=0; in DEMO_MODE only the env flag decides."""
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        orig_ce, orig_demo = S.TAIL_VIEW_ENABLED, S.DEMO_MODE
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def get_csp(path):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", path)
+            r = c.getresponse(); r.read()
+            hdr = r.getheader("Content-Security-Policy", "")
+            c.close()
+            return r.status, hdr
+
+        try:
+            # 1. Non-demo, flag off: ?tail=1 widens CSP exactly like ?tail=1
+            S.TAIL_VIEW_ENABLED = False
+            S.DEMO_MODE = False
+            st_c, csp_c = get_csp("/?tail=1")
+            st_t, csp_t = get_csp("/?tail=1")
+            self.assertEqual(st_t, 200)
+            self.assertEqual(st_t, st_c)
+            self.assertEqual(csp_t, csp_c)
+            self.assertNotEqual(csp_t, S.CSP_BASE)
+            self.assertIn("https://tiles.openfreemap.org", csp_t)
+            self.assertIn("https://s3.amazonaws.com/elevation-tiles-prod/", csp_t)
+            self.assertIn("worker-src 'self' blob:", csp_t)
+
+            # 1b. Other values do not turn it on, and ?tail=1 alone does not change the server flag / meta
+            for p in ("/?tail=0", "/?tail=", "/?tail=true"):
+                st, csp = get_csp(p)
+                self.assertEqual(st, 200)
+                self.assertEqual(csp, S.CSP_BASE, p)
+            self.assertFalse(S.build_meta()["tail_view_enabled"])
+
+            # 2. Flag on via env: ?tail=1 gives the same CSP as the plain home page
+            S.TAIL_VIEW_ENABLED = True
+            S.DEMO_MODE = False
+            self.assertEqual(get_csp("/?tail=1")[1], get_csp("/")[1])
+
+            # 3. In DEMO_MODE, TAIL_VIEW_ENABLED controls availability; query ?tail=1 cannot bypass opt-out
+            S.DEMO_MODE = True
+            S.TAIL_VIEW_ENABLED = True
+            self.assertTrue(S.tail_view_enabled())
+            for p in ("/?tail=1", "/?tail=1", "/?tail=0"):
+                st, csp_demo = get_csp(p)
+                self.assertEqual(st, 200)
+                self.assertEqual(csp_demo, S.CSP, p)
+            S.TAIL_VIEW_ENABLED = False
+            self.assertFalse(S.tail_view_enabled())
+            for p in ("/?tail=1", "/?tail=1", "/?tail=0"):
+                st, csp_demo = get_csp(p)
+                self.assertEqual(st, 200)
+                self.assertEqual(csp_demo, S.CSP_BASE, p)
+        finally:
+            S.TAIL_VIEW_ENABLED, S.DEMO_MODE = orig_ce, orig_demo
+            srv.shutdown(); srv.server_close()
+
+        # 4. Client accepts the same alias and keeps its demo-mode guard
+        app_js = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text("utf-8")
+        self.assertIn("qs.get('tail') === '1'", app_js)
+        self.assertIn("qs.get('tail') === '0'", app_js)
+
+
+    def test_combined_tail_and_airspace_flags_and_demo_guard(self):
+        """Tail View (?tail=1/?tail=1) + Airspace (?airspace=1 / AIRSPACE_ENABLED) work together and stay off in DEMO_MODE."""
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        orig_ce, orig_ae, orig_demo = S.TAIL_VIEW_ENABLED, S.AIRSPACE_ENABLED, S.DEMO_MODE
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def req(method, path):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request(method, path)
+            r = c.getresponse()
+            body = r.read()
+            csp = r.getheader("Content-Security-Policy", "")
+            c.close()
+            return r.status, body, csp
+
+        try:
+            # 1. Both enabled via env flags (non-demo): meta exposes both, CSP widened, /api/airspace active (non-US bbox -> no upstream fetch)
+            S.TAIL_VIEW_ENABLED, S.AIRSPACE_ENABLED, S.DEMO_MODE = True, True, False
+            st, body, _ = req("GET", "/api/meta")
+            self.assertEqual(st, 200)
+            meta = json.loads(body)
+            self.assertTrue(meta["tail_view_enabled"])
+            self.assertTrue(meta["airspace_enabled"])
+            self.assertFalse(meta["demo_mode"])
+
+            for path in ("/?tail=1&airspace=1", "/?tail=1&airspace=0"):
+                st, _, csp = req("GET", path)
+                self.assertEqual(st, 200)
+                self.assertIn("https://tiles.openfreemap.org", csp)
+                self.assertIn("worker-src 'self' blob:", csp)
+
+            st, body, _ = req("GET", "/api/airspace?bbox=-0.5,51.3,0.3,51.7")
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(body)["coverage"], "none")
+
+            # 2. Query-only tail + env airspace (PR preview configuration)
+            S.TAIL_VIEW_ENABLED, S.AIRSPACE_ENABLED, S.DEMO_MODE = False, True, False
+            st, _, csp = req("GET", "/?tail=1&airspace=1")
+            self.assertEqual(st, 200)
+            self.assertIn("https://tiles.openfreemap.org", csp)
+            meta = json.loads(req("GET", "/api/meta")[1])
+            self.assertFalse(meta["tail_view_enabled"])
+            self.assertTrue(meta["airspace_enabled"])
+
+            # 3. In DEMO_MODE, both are graduated ON by default (and opt-out via env flags disables both cleanly)
+            S.TAIL_VIEW_ENABLED, S.AIRSPACE_ENABLED, S.DEMO_MODE = True, True, True
+            self.assertTrue(S.tail_view_enabled())
+            self.assertTrue(S.airspace_enabled())
+            meta = json.loads(req("GET", "/api/meta")[1])
+            self.assertTrue(meta["tail_view_enabled"])
+            self.assertTrue(meta["airspace_enabled"])
+            self.assertTrue(meta["demo_mode"])
+            for path in ("/?tail=1&airspace=1", "/?tail=1&airspace=0"):
+                st, _, csp = req("GET", path)
+                self.assertEqual(st, 200)
+                self.assertEqual(csp, S.CSP)
+            st, body, _ = req("GET", "/api/airspace?bbox=-0.5,51.3,0.3,51.7")
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(body)["coverage"], "none")
+            S.TAIL_VIEW_ENABLED, S.AIRSPACE_ENABLED = False, False
+            st, _, csp = req("GET", "/?tail=1&airspace=1")
+            self.assertEqual(st, 200)
+            self.assertEqual(csp, S.CSP_BASE)
+            st, _, _ = req("GET", "/api/airspace?bbox=-0.5,51.3,0.3,51.7")
+            self.assertEqual(st, 404)
+        finally:
+            S.TAIL_VIEW_ENABLED, S.AIRSPACE_ENABLED, S.DEMO_MODE = orig_ce, orig_ae, orig_demo
+            srv.shutdown(); srv.server_close()
+
+    def test_tail_view_fast_poll_lease(self):
+        """Tail View fast-poll lease: 2 s shared polling only while a Tail View session holds a lease."""
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        self.assertEqual(S.tail_poll_sec({}), 2.0)
+        self.assertEqual(S.tail_poll_sec({"TAIL_POLL_SEC": "0.2"}), 1.0)
+        self.assertEqual(S.tail_poll_sec({"TAIL_POLL_SEC": "3"}), 3.0)
+        self.assertEqual(S.tail_poll_sec({"TAIL_POLL_SEC": "junk"}), 2.0)
+        self.assertEqual(S.tail_poll_sec({"TAIL_POLL_SEC": "nan"}), 2.0)
+
+        saved = (S.POLL_BASE_SEC, S.TAIL_POLL_SEC, S.poll_now, S.ok_streak, S.DEMO_MODE, dict(S.tail_leases),
+                 S.fetch_area, S.load_watch, dict(S.cache))
+        try:
+            S.DEMO_MODE = False
+            S.POLL_BASE_SEC = 10.0
+            S.TAIL_POLL_SEC = 2.0
+            S.poll_now = 10.0
+            S.tail_leases.clear()
+
+            # No lease: normal 10 s
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+
+            # Acquire wakes the poller on 0 -> 1 only
+            S.poll_event.clear()
+            ok, n, woke = S.tail_lease_update("client-aaaa")
+            self.assertTrue(ok); self.assertEqual(n, 1); self.assertTrue(woke)
+            self.assertTrue(S.poll_event.is_set(), "first lease wakes the poller")
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            S.poll_event.clear()
+            ok, n, woke = S.tail_lease_update("client-aaaa")   # heartbeat
+            self.assertEqual(n, 1); self.assertFalse(woke)
+            ok, n, woke = S.tail_lease_update("client-bbbb")   # second viewer
+            self.assertEqual(n, 2); self.assertFalse(woke)
+            self.assertFalse(S.poll_event.is_set(), "later leases do not re-wake")
+
+            # Invalid ids are rejected and never stored
+            for bad in (None, 5, "", "short", "bad id!!", "x" * 65, "../../etc/passwd"):
+                ok, _, _ = S.tail_lease_update(bad)
+                self.assertFalse(ok, repr(bad))
+            self.assertEqual(S.tail_lease_count(), 2)
+
+            # Bounded number of leases; existing lease can still refresh when full
+            S.tail_leases.clear()
+            now = time.time()
+            for i in range(S.TAIL_LEASE_MAX):
+                S.tail_leases[f"fill-{i:04d}"] = now + 20
+            ok, _, _ = S.tail_lease_update("client-cccc")
+            self.assertFalse(ok)
+            self.assertTrue(S.tail_lease_update("fill-0000")[0])
+            self.assertLessEqual(len(S.tail_leases), S.TAIL_LEASE_MAX)
+            S.tail_leases.clear()
+            S.tail_lease_update("client-aaaa")
+            S.tail_lease_update("client-bbbb")
+
+            # Explicit release: one of two keeps fast polling; last one drops back to 10 s
+            ok, n, _ = S.tail_lease_update("client-aaaa", release=True)
+            self.assertEqual(n, 1); self.assertEqual(S.effective_poll_sec(), 2.0)
+            ok, n, _ = S.tail_lease_update("client-bbbb", release=True)
+            self.assertEqual(n, 0); self.assertEqual(S.effective_poll_sec(), 10.0)
+
+            # Expiry: a lease lapses TAIL_LEASE_TTL_SEC (20 s) after its last heartbeat
+            self.assertEqual(S.TAIL_LEASE_TTL_SEC, 20.0)
+            t0 = time.time()
+            S.tail_lease_update("client-aaaa", now=t0)
+            S.tail_lease_update("client-aaaa", now=t0 + 9)     # heartbeat extends it
+            self.assertEqual(S.tail_lease_count(t0 + 28), 1)
+            self.assertEqual(S.tail_lease_count(t0 + 29.5), 0, "expires within ~20 s of the last heartbeat")
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+            # After expiry, the next acquire is a fresh 0 -> 1 transition and wakes the poller
+            S.poll_event.clear()
+            self.assertTrue(S.tail_lease_update("client-dddd")[2])
+            self.assertTrue(S.poll_event.is_set())
+            S.tail_leases.clear()
+
+            # 429 / error backoff is never overridden by an active lease, and recovers once healthy
+            S.tail_lease_update("client-aaaa")
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            S.load_watch = lambda: []
+            S.cache["t"] = 0.0
+
+            def boom():
+                raise OSError("upstream down")
+            S.fetch_area = boom
+            S.refresh(force=True)
+            self.assertGreater(S.poll_now, S.POLL_BASE_SEC, "errors back off")
+            self.assertEqual(S.effective_poll_sec(), S.poll_now, "lease does not pull a backed-off poll down to 2 s")
+            backed = S.poll_now
+            S.poll_event.clear()
+            ok, n, woke = S.tail_lease_update("client-eeee")
+            self.assertFalse(woke, "no early wake while backing off")
+            self.assertEqual(S.effective_poll_sec(), backed)
+
+            def ok_feed():
+                return "test", []
+            S.fetch_area = ok_feed
+            guard = 0
+            while S.poll_now > S.POLL_BASE_SEC and guard < 100:
+                S.refresh(force=True)
+                self.assertEqual(S.effective_poll_sec(), S.poll_now if S.poll_now > S.POLL_BASE_SEC else 2.0)
+                guard += 1
+            self.assertEqual(S.poll_now, S.POLL_BASE_SEC)
+            self.assertEqual(S.effective_poll_sec(), 2.0, "fast polling resumes once healthy again")
+
+            # 429 path: limited_flag makes a successful fetch back off too
+            orig_fetch = S.fetch_area
+            def limited():
+                S.limited_flag = True
+                return "test", []
+            S.fetch_area = limited
+            S.refresh(force=True)
+            S.fetch_area = orig_fetch
+            self.assertGreater(S.poll_now, S.POLL_BASE_SEC)
+            self.assertEqual(S.effective_poll_sec(), S.poll_now)
+            S.poll_now = S.POLL_BASE_SEC
+            S.tail_leases.clear()
+
+            # Local receiver already at 2 s: lease never slows or speeds beyond min()
+            S.POLL_BASE_SEC = 2.0
+            S.poll_now = 2.0
+            S.tail_lease_update("client-aaaa")
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            S.tail_leases.clear()
+            S.POLL_BASE_SEC = 10.0
+            S.poll_now = 10.0
+
+            # DEMO_MODE never activates fast polling
+            S.DEMO_MODE = True
+            ok, n, woke = S.tail_lease_update("client-aaaa")
+            self.assertFalse(ok); self.assertFalse(woke)
+            self.assertEqual(S.tail_lease_count(), 0)
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+            S.DEMO_MODE = False
+
+            # HTTP: lease endpoint + live poll_s in /api/state
+            orig_ro = S.READ_ONLY
+            S.READ_ONLY = False
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+            def post(body, origin=True, hdr=True):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                h = {"Content-Type": "application/json"}
+                if hdr:
+                    h["X-Requested-With"] = "overhead"
+                if origin:
+                    h["Origin"] = f"http://127.0.0.1:{port}"
+                c.request("POST", "/api/tail-lease", body=json.dumps(body), headers=h)
+                r = c.getresponse(); data = r.read(); c.close()
+                return r.status, json.loads(data or b"{}")
+
+            def state_poll():
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/api/state?compact=1")
+                r = c.getresponse(); data = json.loads(r.read()); c.close()
+                return data["poll_s"]
+
+            try:
+                self.assertEqual(state_poll(), 10.0)
+                self.assertEqual(post({"id": "client-http1"}, origin=False)[0], 403)
+                self.assertEqual(post({"id": "client-http1"}, hdr=False)[0], 403)
+                self.assertEqual(post({"id": "bad!"})[0], 400)
+                self.assertEqual(state_poll(), 10.0)
+                st, d = post({"id": "client-http1"})
+                self.assertEqual(st, 200); self.assertTrue(d["active"])
+                self.assertEqual(state_poll(), 2.0)
+                st, d = post({"id": "client-http1", "release": True})
+                self.assertEqual(st, 200)
+                self.assertEqual(state_poll(), 10.0)
+                S.DEMO_MODE = True
+                st, d = post({"id": "client-http2"})
+                self.assertEqual(st, 403); self.assertIn("error", d)
+                self.assertEqual(S.tail_lease_count(), 0)
+                self.assertEqual(state_poll(), 10.0)
+                S.DEMO_MODE = False
+            finally:
+                srv.shutdown(); srv.server_close()
+                S.READ_ONLY = orig_ro
+        finally:
+            (S.POLL_BASE_SEC, S.TAIL_POLL_SEC, S.poll_now, S.ok_streak, S.DEMO_MODE, leases,
+             S.fetch_area, S.load_watch, cache) = saved
+            S.tail_leases.clear(); S.tail_leases.update(leases)
+            S.cache.clear(); S.cache.update(cache)
+
+    def test_feed_health_flags_in_state(self):
+        """/api/state exposes feed_backoff, feed_limited and poll_base_s for the feed health pills."""
+        saved = (S.POLL_BASE_SEC, S.poll_now, S.ok_streak, S.feed_rate_limited, S.fetch_area, S.load_watch,
+                 dict(S.cache), dict(S.tail_leases))
+        try:
+            S.POLL_BASE_SEC = 10.0
+            S.poll_now = 10.0
+            S.ok_streak = 0
+            S.feed_rate_limited = False
+            S.tail_leases.clear()
+            S.load_watch = lambda: []
+
+            def ok_feed():
+                return "test", []
+
+            def limited():
+                S.limited_flag = True
+                return "test", []
+
+            def limited_fail():
+                S.limited_flag = True
+                raise OSError("HTTP Error 429: Too Many Requests")
+
+            def boom():
+                raise OSError("upstream down")
+
+            def flags():
+                st = S.build_state(compact=True)
+                return st["feed_backoff"], st["feed_limited"], st["poll_base_s"], st["poll_s"]
+
+            # Normal
+            S.fetch_area = ok_feed
+            S.refresh(force=True)
+            self.assertEqual(flags(), (False, False, 10.0, 10.0))
+            full = S.build_state(compact=False)
+            for k in ("feed_ok", "feed_error", "poll_s", "feed_backoff", "feed_limited", "poll_base_s"):
+                self.assertIn(k, full)
+
+            # 429 rate-limit backoff (a feed answered 429 but another succeeded)
+            S.fetch_area = limited
+            S.refresh(force=True)
+            b, lim, base, ps = flags()
+            self.assertTrue(b); self.assertTrue(lim); self.assertEqual(base, 10.0); self.assertGreater(ps, 10.0)
+
+            # Recovery is gradual: limited stays while still backed off, clears once back at POLL_BASE_SEC
+            S.fetch_area = ok_feed
+            guard = 0
+            while S.poll_now > S.POLL_BASE_SEC and guard < 200:
+                S.refresh(force=True)
+                if S.poll_now > S.POLL_BASE_SEC:
+                    self.assertTrue(flags()[0])
+                guard += 1
+            self.assertEqual(flags(), (False, False, 10.0, 10.0))
+
+            # All feeds fail with a 429 -> limited + unavailable
+            S.fetch_area = limited_fail
+            S.refresh(force=True)
+            st = S.build_state(compact=True)
+            self.assertFalse(st["feed_ok"]); self.assertTrue(st["feed_backoff"]); self.assertTrue(st["feed_limited"])
+            S.poll_now = 10.0; S.feed_rate_limited = False
+
+            # Non-429 error backoff -> backoff but not limited
+            S.fetch_area = boom
+            S.refresh(force=True)
+            b, lim, _, ps = flags()
+            self.assertTrue(b); self.assertFalse(lim); self.assertGreater(ps, 10.0)
+
+            # Recovery after errors
+            S.fetch_area = ok_feed
+            guard = 0
+            while S.poll_now > S.POLL_BASE_SEC and guard < 200:
+                S.refresh(force=True)
+                guard += 1
+            self.assertEqual(flags(), (False, False, 10.0, 10.0))
+            self.assertTrue(S.build_state(compact=True)["feed_ok"])
+        finally:
+            (S.POLL_BASE_SEC, S.poll_now, S.ok_streak, S.feed_rate_limited, S.fetch_area, S.load_watch,
+             cache, leases) = saved
+            S.cache.clear(); S.cache.update(cache)
+            S.tail_leases.clear(); S.tail_leases.update(leases)
+
+    def test_tail_view_refresh_interval_picker(self):
+        """Tail View refresh picker: per-client interval clamped to 2..10 s, fastest active lease wins,
+        429/error backoff always wins, idle 2D map stays at 10 s, DEMO_MODE stays a no-op."""
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        saved = (S.POLL_BASE_SEC, S.TAIL_POLL_SEC, S.poll_now, S.ok_streak, S.DEMO_MODE, dict(S.tail_leases),
+                 S.fetch_area, S.load_watch, dict(S.cache), S.READ_ONLY)
+        try:
+            S.DEMO_MODE = False
+            S.POLL_BASE_SEC = 10.0
+            S.TAIL_POLL_SEC = 2.0
+            S.poll_now = 10.0
+            S.tail_leases.clear()
+
+            # Clamping
+            for v, want in ((1, 2.0), (0, 2.0), (-5, 2.0), (1.9, 2.0), (2, 2.0), (4, 4.0), ("4", 4.0),
+                            (10, 10.0), (11, 10.0), (60, 10.0), (None, 2.0), ("junk", 2.0), ("", 2.0),
+                            (True, 2.0), (False, 2.0), ([4], 2.0), ({"a": 4}, 2.0),
+                            (float("nan"), 2.0), (float("inf"), 2.0), ("nan", 2.0)):
+                self.assertEqual(S.clamp_tail_interval(v), want, repr(v))
+
+            # Idle 2D map: no lease -> 10 s
+            self.assertIsNone(S.tail_active_interval())
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+
+            # Single client picks
+            S.tail_lease_update("client-aaaa", interval_s=4)
+            self.assertEqual(S.effective_poll_sec(), 4.0)
+            S.tail_lease_update("client-aaaa", interval_s=10)   # heartbeat with a new choice
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+            S.tail_lease_update("client-aaaa", interval_s=1)    # too fast -> clamped to 2
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            S.tail_lease_update("client-aaaa", interval_s=99)   # too slow -> clamped to 10
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+            S.tail_lease_update("client-aaaa")                  # missing -> default 2 (old callers)
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            S.tail_lease_update("client-aaaa", interval_s="bogus")
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            S.tail_leases.clear()
+
+            # Multi-client: fastest wins
+            S.tail_lease_update("client-aaaa", interval_s=10)
+            S.tail_lease_update("client-bbbb", interval_s=4)
+            self.assertEqual(S.effective_poll_sec(), 4.0)
+            S.tail_lease_update("client-cccc", interval_s=2)
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            # Release of the fastest falls back to the next fastest
+            S.tail_lease_update("client-cccc", release=True)
+            self.assertEqual(S.effective_poll_sec(), 4.0)
+            S.tail_lease_update("client-bbbb", release=True)
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+            S.tail_lease_update("client-aaaa", release=True)
+            self.assertEqual(S.tail_lease_count(), 0)
+            self.assertEqual(S.effective_poll_sec(), 10.0, "idle 2D map returns to 10 s")
+
+            # Expiry of the fastest falls back to the slower client, then idle
+            t0 = time.time()
+            S.tail_lease_update("client-slow", interval_s=10, now=t0)
+            S.tail_lease_update("client-fast", interval_s=2, now=t0)
+            S.tail_lease_update("client-slow", interval_s=10, now=t0 + 15)  # slow client keeps heartbeating
+            self.assertEqual(S.tail_active_interval(t0 + 21), 10.0)
+            self.assertEqual(S.tail_lease_count(t0 + 36), 0)
+            self.assertIsNone(S.tail_active_interval())
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+
+            # Changing to a faster rate wakes the poller; slower does not
+            S.tail_lease_update("client-aaaa", interval_s=10)
+            S.poll_event.clear()
+            S.tail_lease_update("client-aaaa", interval_s=4)
+            self.assertTrue(S.poll_event.is_set(), "faster choice wakes the poller")
+            S.poll_event.clear()
+            S.tail_lease_update("client-aaaa", interval_s=10)
+            self.assertFalse(S.poll_event.is_set())
+            S.tail_leases.clear()
+
+            # Bounded stored clients
+            now = time.time()
+            for i in range(S.TAIL_LEASE_MAX):
+                S.tail_leases[f"fill-{i:04d}"] = (now + 20, 4.0)
+            self.assertFalse(S.tail_lease_update("client-new1", interval_s=2)[0])
+            self.assertLessEqual(len(S.tail_leases), S.TAIL_LEASE_MAX)
+            S.tail_leases.clear()
+
+            # 429 backoff always wins over a 2 s lease
+            S.load_watch = lambda: []
+            S.cache["t"] = 0.0
+            S.tail_lease_update("client-aaaa", interval_s=2)
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+
+            def limited():
+                S.limited_flag = True
+                return "test", []
+            S.fetch_area = limited
+            S.refresh(force=True)
+            self.assertGreater(S.poll_now, S.POLL_BASE_SEC)
+            self.assertEqual(S.effective_poll_sec(), S.poll_now, "429 backoff beats 2 s lease")
+            backed = S.poll_now
+            S.poll_event.clear()
+            ok, _, woke = S.tail_lease_update("client-bbbb", interval_s=2)
+            self.assertFalse(woke, "no early wake while backing off")
+            self.assertEqual(S.effective_poll_sec(), backed)
+            S.tail_lease_update("client-bbbb", release=True)
+            S.poll_now = S.POLL_BASE_SEC
+            S.limited_flag = False
+            S.tail_leases.clear()
+
+            # Error backoff also wins over a 4 s lease
+            S.tail_lease_update("client-aaaa", interval_s=4)
+
+            def boom():
+                raise OSError("upstream down")
+            S.fetch_area = boom
+            S.refresh(force=True)
+            self.assertGreater(S.poll_now, S.POLL_BASE_SEC)
+            self.assertEqual(S.effective_poll_sec(), S.poll_now)
+            S.poll_now = S.POLL_BASE_SEC
+            S.tail_leases.clear()
+
+            # Local receiver already at 2 s: a 10 s lease never slows below the base
+            S.POLL_BASE_SEC = 2.0
+            S.poll_now = 2.0
+            self.assertEqual(S.clamp_tail_interval(10), 2.0)
+            S.tail_lease_update("client-aaaa", interval_s=10)
+            self.assertEqual(S.effective_poll_sec(), 2.0)
+            S.tail_leases.clear()
+            S.POLL_BASE_SEC = 10.0
+            S.poll_now = 10.0
+
+            # DEMO_MODE no-op
+            S.DEMO_MODE = True
+            self.assertFalse(S.tail_lease_update("client-aaaa", interval_s=2)[0])
+            self.assertEqual(len(S.tail_leases), 0)
+            self.assertEqual(S.effective_poll_sec(), 10.0)
+            S.DEMO_MODE = False
+
+            # HTTP
+            S.READ_ONLY = False
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+            def post(body):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                h = {"Content-Type": "application/json", "X-Requested-With": "overhead",
+                     "Origin": f"http://127.0.0.1:{port}"}
+                raw = body if isinstance(body, (bytes, type(None))) else json.dumps(body)
+                c.request("POST", "/api/tail-lease", body=raw, headers=h)
+                r = c.getresponse(); data = r.read(); c.close()
+                return r.status, json.loads(data or b"{}")
+
+            def state():
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/api/state?compact=1")
+                r = c.getresponse(); data = json.loads(r.read()); c.close()
+                return data
+
+            try:
+                self.assertEqual(state()["poll_s"], 10.0)
+                # Old caller: id only, no interval -> 2 s
+                st, d = post({"id": "client-http1"})
+                self.assertEqual(st, 200); self.assertEqual(d["interval_s"], 2.0); self.assertEqual(state()["poll_s"], 2.0)
+                # client_id alias + interval
+                st, d = post({"client_id": "client-http1", "interval_s": 4})
+                self.assertEqual(st, 200); self.assertEqual(d["interval_s"], 4.0); self.assertEqual(d["active_interval_s"], 4.0)
+                self.assertEqual(state()["poll_s"], 4.0)
+                self.assertEqual(state()["poll_base_s"], 10.0)
+                st, d = post({"id": "client-http2", "interval_s": 10})
+                self.assertEqual(d["interval_s"], 10.0); self.assertEqual(state()["poll_s"], 4.0, "fastest active lease wins")
+                st, d = post({"id": "client-http1", "interval_s": 0.5})
+                self.assertEqual(d["interval_s"], 2.0); self.assertEqual(state()["poll_s"], 2.0)
+                st, d = post({"id": "client-http1", "interval_s": 500})
+                self.assertEqual(d["interval_s"], 10.0); self.assertEqual(state()["poll_s"], 10.0)
+                st, d = post({"id": "client-http1", "interval_s": "nope"})
+                self.assertEqual(d["interval_s"], 2.0)
+                # Empty body: no id -> 400 (interval default only applies with a valid id)
+                self.assertEqual(post(b"")[0], 400)
+                st, d = post({"id": "client-http1", "release": True})
+                self.assertEqual(state()["poll_s"], 10.0)
+                self.assertEqual(d["active_interval_s"], 10.0)
+                st, d = post({"client_id": "client-http2", "release": True})
+                self.assertEqual(state()["poll_s"], 10.0, "idle 2D map back to 10 s")
+                # 429 precedence over HTTP lease
+                post({"id": "client-http3", "interval_s": 2})
+                S.poll_now = 15.0
+                self.assertEqual(state()["poll_s"], 15.0)
+                st, d = post({"id": "client-http3", "interval_s": 2})
+                self.assertEqual(d["poll_s"], 15.0)
+                S.poll_now = 10.0
+                post({"id": "client-http3", "release": True})
+                self.assertEqual(state()["poll_s"], 10.0)
+                S.DEMO_MODE = True
+                st, d = post({"id": "client-http4", "interval_s": 2})
+                self.assertEqual(st, 403); self.assertIn("error", d)
+                self.assertEqual(len(S.tail_leases), 0)
+                self.assertEqual(state()["poll_s"], 10.0)
+                S.DEMO_MODE = False
+            finally:
+                srv.shutdown(); srv.server_close()
+        finally:
+            (S.POLL_BASE_SEC, S.TAIL_POLL_SEC, S.poll_now, S.ok_streak, S.DEMO_MODE, leases,
+             S.fetch_area, S.load_watch, cache, S.READ_ONLY) = saved
+            S.tail_leases.clear(); S.tail_leases.update(leases)
+            S.cache.clear(); S.cache.update(cache)
+
+
+class SecurityAndAdversarialTests(unittest.TestCase):
+    """Adversarial & regression tests sealing DEMO_MODE, tail-lease, airspace DoS, body limits, and traversal."""
+
+    def test_default_on_env_flag_parser(self):
+        orig = os.environ.get("TAIL_VIEW_ENABLED")
+        try:
+            os.environ.pop("TAIL_VIEW_ENABLED", None)
+            self.assertTrue(S._env_flag_default_on("TAIL_VIEW_ENABLED"))
+            for v in ("", "1", "true", "yes", "on"):
+                os.environ["TAIL_VIEW_ENABLED"] = v
+                self.assertTrue(S._env_flag_default_on("TAIL_VIEW_ENABLED"), v)
+            for v in ("0", "false", "no", "off", "FALSE", " 0 "):
+                os.environ["TAIL_VIEW_ENABLED"] = v
+                self.assertFalse(S._env_flag_default_on("TAIL_VIEW_ENABLED"), v)
+        finally:
+            if orig is None:
+                os.environ.pop("TAIL_VIEW_ENABLED", None)
+            else:
+                os.environ["TAIL_VIEW_ENABLED"] = orig
+
+    def test_demo_mode_blocks_every_tail_lease_bypass_and_mutation(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        saved = (S.DEMO_MODE, S.READ_ONLY, S.POLL_BASE_SEC, S.poll_now, dict(S.tail_leases))
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def raw_req(method, path, body=b"", headers=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            hdrs = {"Origin": f"http://127.0.0.1:{port}", "X-Requested-With": "overhead",
+                    "Content-Type": "application/json"}
+            if headers:
+                hdrs.update(headers)
+            c.request(method, path, body=body, headers=hdrs)
+            r = c.getresponse()
+            data = r.read()
+            c.close()
+            return r.status, data
+
+        try:
+            S.POLL_BASE_SEC = 10.0
+            S.poll_now = 10.0
+            S.tail_leases.clear()
+
+            # Test both READ_ONLY=True and READ_ONLY=False (DEMO_MODE must fail-closed on its own)
+            for ro in (True, False):
+                S.DEMO_MODE = True
+                S.READ_ONLY = ro
+
+                # Exhaustive /api/tail-lease bypass payloads (POST & DELETE)
+                payloads = [
+                    json.dumps({"id": "attacker01", "interval_s": 2}).encode(),
+                    json.dumps({"id": "attacker02", "interval_s": 4}).encode(),
+                    json.dumps({"id": "attacker03", "interval_s": 10}).encode(),
+                    json.dumps({"id": "attacker04", "interval_s": 0}).encode(),
+                    json.dumps({"id": "attacker05", "interval_s": -1}).encode(),
+                    json.dumps({"id": "attacker06", "interval_s": "2"}).encode(),
+                    json.dumps({"id": "attacker07", "interval_s": 99999}).encode(),
+                    b"",
+                    b"{malformed json",
+                    b'{"id":"attacker08","pad":"' + (b"x" * 16384) + b'"}',
+                ]
+                for body in payloads:
+                    st, _ = raw_req("POST", "/api/tail-lease", body)
+                    self.assertEqual(st, 403, (ro, body[:40]))
+                    st, _ = raw_req("DELETE", "/api/tail-lease", body)
+                    self.assertEqual(st, 403, (ro, body[:40]))
+
+                # Query-param attempt does not create a lease or shorten cadence
+                st, _ = raw_req("GET", "/?tail=1&refresh=2")
+                self.assertEqual(st, 200)
+                self.assertEqual(S.tail_lease_count(), 0)
+                self.assertEqual(S.effective_poll_sec(), 10.0)
+
+                # Every other write/mutation endpoint is also hard-blocked (403)
+                for method, path, body in (
+                    ("POST", "/api/watch", b'{"query":"DAL402"}'),
+                    ("DELETE", "/api/watch/12345678", b""),
+                    ("POST", "/api/settings", b'{"rot":90}'),
+                    ("POST", "/api/drive-config", b'{"source":"none"}'),
+                ):
+                    st, _ = raw_req(method, path, body)
+                    self.assertEqual(st, 403, (ro, method, path))
+
+                # Meta & state always advertise read_only=True in DEMO_MODE
+                self.assertTrue(S.build_meta()["read_only"])
+                self.assertTrue(S.build_state()["read_only"])
+        finally:
+            srv.shutdown(); srv.server_close()
+            S.DEMO_MODE, S.READ_ONLY, S.POLL_BASE_SEC, S.poll_now, leases = saved
+            S.tail_leases.clear(); S.tail_leases.update(leases)
+
+    def test_airspace_demo_mode_prevents_cache_busting_and_non_us_and_faa_errors(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+        import airspace as A
+
+        saved = (S.DEMO_MODE, S.AIRSPACE_ENABLED, S.HOME_LAT, S.HOME_LON, A._default)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def get_json(path):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", path)
+            r = c.getresponse()
+            body = json.loads(r.read())
+            c.close()
+            return r.status, body
+
+        try:
+            S.HOME_LAT, S.HOME_LON = 40.7128, -74.0060  # NYC
+            S.DEMO_MODE = True
+            S.AIRSPACE_ENABLED = True
+
+            with tempfile.TemporaryDirectory() as td:
+                calls = []
+                def stub_fetch(url):
+                    calls.append(url)
+                    return {"features": []}
+                A._default = A.AirspaceCache(td, fetch=stub_fetch)
+
+                # 1. Distant US bboxes in DEMO_MODE (SF, Chicago, Miami) MUST NOT hit upstream FAA
+                for label, bbox in (
+                    ("SF", "-122.6,37.6,-122.2,37.9"),
+                    ("Chicago", "-87.9,41.7,-87.5,42.0"),
+                    ("Miami", "-80.4,25.6,-80.0,25.9"),
+                ):
+                    st, d = get_json(f"/api/airspace?bbox={bbox}")
+                    self.assertEqual(st, 200, label)
+                    self.assertEqual(d["coverage"], "none", label)
+                    self.assertEqual(d["features"], [], label)
+                self.assertEqual(len(calls), 0, "Distant US bboxes in DEMO_MODE must trigger 0 FAA fetches")
+
+                # 2. Non-US coords (London, Mumbai, Tokyo) degrade cleanly (0 FAA fetches, 0 500s)
+                S.DEMO_MODE = False
+                for label, bbox in (
+                    ("London", "-0.4,51.3,0.1,51.7"),
+                    ("Mumbai", "72.7,18.9,73.1,19.3"),
+                    ("Tokyo", "139.5,35.5,139.9,35.8"),
+                ):
+                    st, d = get_json(f"/api/airspace?bbox={bbox}")
+                    self.assertEqual(st, 200, label)
+                    self.assertEqual(d["coverage"], "none", label)
+                    self.assertIn("US", d.get("message", ""))
+                self.assertEqual(len(calls), 0, "Non-US coords must trigger 0 FAA fetches")
+
+                # 3. FAA 500 / timeout / malformed JSON returns 200 unavailable, never 500
+                def failing_fetch(url):
+                    raise RuntimeError("HTTP 500 upstream failure")
+                A._default = A.AirspaceCache(td, fetch=failing_fetch)
+                st, d = get_json("/api/airspace?bbox=-74.3,40.5,-73.7,40.9")
+                self.assertEqual(st, 200)
+                self.assertEqual(d["status"], "unavailable")
+                self.assertEqual(d["features"], [])
+        finally:
+            srv.shutdown(); srv.server_close()
+            S.DEMO_MODE, S.AIRSPACE_ENABLED, S.HOME_LAT, S.HOME_LON, A._default = saved
+
+    def test_body_size_limit_and_path_traversal_blocked(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+
+        saved = (S.DEMO_MODE, S.READ_ONLY)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            S.DEMO_MODE = False
+            S.READ_ONLY = False
+
+            # Oversized body (> 4096 bytes) rejected with 413
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            big = b'{"rot":' + (b"0" * 5000) + b"}"
+            c.request("POST", "/api/settings", body=big, headers={
+                "X-Requested-With": "overhead", "Content-Type": "application/json",
+            })
+            r = c.getresponse(); r.read(); c.close()
+            self.assertEqual(r.status, 413)
+
+            # Path traversal attempts return 404
+            for bad in ("/../server.py", "/%2e%2e/server.py", "/static/../server.py", "/..\\server.py"):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", bad)
+                r = c.getresponse(); r.read(); c.close()
+                self.assertEqual(r.status, 404, bad)
+
+            # Exact CSP policy verification: no wildcard, no unsafe-eval
+            self.assertNotIn("*", S.CSP)
+            self.assertNotIn("unsafe-eval", S.CSP)
+            self.assertNotIn("*", S.CSP_BASE)
+            self.assertNotIn("unsafe-eval", S.CSP_BASE)
+        finally:
+            srv.shutdown(); srv.server_close()
+            S.DEMO_MODE, S.READ_ONLY = saved
+
+
+class DestinationCoordsTests(unittest.TestCase):
+    """Route payloads expose destination coordinates for the flight detail "To <DEST>" row."""
+
+    def test_destination_coords_from_route_airports(self):
+        rt = S._strip_route({"to": "LAX", "short": "ORD-LAX", "uncertain": False,
+                             "airports": [{"code": "ORD", "lat": 41.98, "lon": -87.9},
+                                          {"code": "LAX", "lat": 33.9425, "lon": -118.4081}]})
+        self.assertEqual((rt["to_lat"], rt["to_lon"]), (33.9425, -118.4081))
+        self.assertNotIn("airports", rt)
+
+    def test_destination_coords_fall_back_to_bundled_catalog(self):
+        for code in ("LHR", "EGLL"):
+            rt = S._strip_route({"to": code, "airports": []})
+            self.assertAlmostEqual(rt["to_lat"], 51.4707, places=3, msg=code)
+            self.assertAlmostEqual(rt["to_lon"], -0.4599, places=3, msg=code)
+
+    def test_unknown_or_invalid_destination_has_no_coords(self):
+        rt = S._strip_route({"to": "ZZZZ", "airports": [{"code": "ZZZZ", "lat": float("nan"), "lon": 1}]})
+        self.assertNotIn("to_lat", rt)
+        rt = S._strip_route({"to": "ZZZZ", "airports": [{"code": "ZZZZ", "lat": 123.0, "lon": 1}]})
+        self.assertNotIn("to_lat", rt)
+        self.assertIsNone(S._strip_route(None))
+
+
+    def test_off_corridor_uncertain_route_hides_city_pair(self):
+        rt = S._strip_route({"from": "PHL", "to": "MCO", "short": "PHL-MCO", "long": "Philadelphia (PHL) to Orlando (MCO)",
+                             "from_city": "Philadelphia", "to_city": "Orlando", "uncertain": True, "source": "adsbdb",
+                             "airports": [{"code": "PHL", "lat": 39.87, "lon": -75.24},
+                                          {"code": "MCO", "lat": 28.43, "lon": -81.31}]})
+        self.assertEqual(rt, {"uncertain": True, "source": "adsbdb"})
+        for k in ("from", "to", "short", "long", "from_city", "to_city", "to_lat", "to_lon"):
+            self.assertNotIn(k, rt)
+
+    def test_track_omits_route_points_for_uncertain_route(self):
+        saved = S.resolve_route_full
+        try:
+            S.resolve_route_full = lambda *a, **k: {"from": "PHL", "to": "MCO", "uncertain": True, "source": "adsbdb",
+                                                    "airports": [{"code": "PHL", "lat": 39.87, "lon": -75.24},
+                                                                 {"code": "MCO", "lat": 28.43, "lon": -81.31}]}
+            with S.lock:
+                S.cache["aircraft"]["ABC123"] = {"hex": "ABC123", "lat": 33.15, "lon": -96.82, "alt": 5825,
+                                                 "callsign": "AAL2295", "reg": ""}
+            tr = S.build_track("ABC123")
+            self.assertEqual(tr["route_pts"], [])
+            self.assertEqual(tr["route"], {"uncertain": True, "source": "adsbdb"})
+        finally:
+            S.resolve_route_full = saved
+            with S.lock:
+                S.cache["aircraft"].pop("ABC123", None)
+
+
+
+class MultiLegStopsTests(unittest.TestCase):
+    """Route payloads expose ordered stops for multi-leg / round-trip routes only."""
+
+    APTS = [
+        {"code": "DFW", "lat": 32.8968, "lon": -97.038, "city": "Dallas-Fort Worth", "name": "DFW"},
+        {"code": "BMI", "lat": 40.4771, "lon": -88.9159, "city": "Bloomington", "name": "Central Illinois"},
+        {"code": "DFW", "lat": 32.8968, "lon": -97.038, "city": "Dallas-Fort Worth", "name": "DFW"},
+    ]
+
+    def test_round_trip_route_includes_stops(self):
+        rt = S._strip_route({"from": "DFW", "to": "DFW", "short": "DFW→BMI→DFW", "uncertain": False, "airports": self.APTS})
+        self.assertEqual([s["code"] for s in rt["stops"]], ["DFW", "BMI", "DFW"])
+        self.assertAlmostEqual(rt["stops"][1]["lat"], 40.4771, places=3)
+
+    def test_two_stop_route_has_no_stops(self):
+        rt = S._strip_route({"from": "DFW", "to": "BMI", "airports": self.APTS[:2]})
+        self.assertNotIn("stops", rt)
+
+    def test_uncertain_multileg_route_exposes_nothing(self):
+        rt = S._strip_route({"from": "DFW", "to": "DFW", "uncertain": True, "source": "vrs", "airports": self.APTS})
+        self.assertEqual(rt, {"uncertain": True, "source": "vrs"})
+
+    def test_missing_stop_coords_fall_back_or_omit_stops(self):
+        apts = [dict(self.APTS[0]), {"code": "ZZZZ", "lat": None, "lon": None}, dict(self.APTS[2])]
+        rt = S._strip_route({"from": "DFW", "to": "DFW", "airports": apts})
+        self.assertNotIn("stops", rt, "a stop without usable coordinates disables stops")
 
 if __name__ == "__main__":
     unittest.main()

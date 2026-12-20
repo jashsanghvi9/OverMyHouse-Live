@@ -530,7 +530,21 @@ const Fpv = (() => {
     const tapeW = compact ? Math.min(270, Math.max(190, W * 0.36)) : Math.min(340, Math.max(240, W * 0.28));
     const tapeCx = compact ? W - 16 - tapeW / 2 : cx;
     const left = tapeCx - tapeW / 2, right = tapeCx + tapeW / 2;
-    const topY = 12, baseY = 38;
+    let topY = 12;
+    // <= 720px wide: the HUD spans the full width and #fpv-bar sits below it, so move the
+    // compact heading tape (and its EL / FOV readout) below both instead of drawing it
+    // over the HUD stat pills (e.g. "25 MI") at the top right.
+    if (W <= 720) {
+      let floor = 0;
+      for (const id of ['hud', 'fpv-bar']) {
+        const el = document.getElementById(id);
+        if (!el || el.hidden) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && getComputedStyle(el).display !== 'none') floor = Math.max(floor, r.bottom);
+      }
+      if (floor > 0) topY = Math.max(topY, Math.round(floor + 10));
+    }
+    const baseY = topY + 26;
     const spanDeg = compact ? 75 : 90;
     const pxPerDeg = tapeW / spanDeg;
 
@@ -794,7 +808,7 @@ const Fpv = (() => {
       const { a, w, isSel, alpha, color, x, y, size } = it;
       const nameBase = w ? `${w.label || w.query} · ${a.callsign || a.hex}` : (a.callsign || a.reg || a.hex);
       const name = a.emergency ? `${nameBase} [${a.squawk || 'EMERG'}]` : nameBase;
-      const rte = a.route && a.route.short ? (a.route.uncertain ? `${a.route.short}?` : a.route.short) : '';
+      const rte = a.route && a.route.short && !a.route.uncertain ? a.route.short : '';
       const own = (!rte || a.biz) && a.owner && (a.owner.short || a.owner.name) ? (a.owner.short || a.owner.name) : '';
       const ga = !own && a.ga ? [a.reg, a.type].filter(Boolean).join(' · ') : '';
       const hint = a.hint && a.hint.hint ? `${a.hint.hint} (guess)` : '';

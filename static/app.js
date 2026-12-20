@@ -63,6 +63,141 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 let home = null, ringLayer = null, fullPathLayer = null, dfwFlowLayer = null, dfwFlowSig = '', satLayer = null, satCatalog = [], metaCache = null, built = false;
 const markers = new Map(), trails = new Map(), vectors = new Map();
 const hubInfo = () => (lastState && lastState.hub) || (metaCache && metaCache.hub) || null;
+
+function isDemoMode() {
+  return Boolean((lastState && lastState.demo_mode) || (metaCache && metaCache.demo_mode)
+    || document.body.classList.contains('demo-mode') || $('demo-modal'));
+}
+
+// Tail View flag & lazy asset loader (graduated ON by default, including DEMO_MODE where refresh is locked to 10s)
+function cockpitEnabled() {
+  if (qs.get('tail') === '0') return false;
+  if (metaCache && metaCache.tail_view_enabled) return true;
+  // In DEMO_MODE only TAIL_VIEW_ENABLED decides: ?tail=1 cannot re-enable an opted-out demo
+  // (server.py active_csp() keeps CSP_BASE there, so MapLibre would be blocked anyway).
+  return !isDemoMode() && qs.get('tail') === '1';
+}
+
+let cockpitLoadPromise = null;
+function loadCockpitAssets() {
+  if (cockpitLoadPromise) return cockpitLoadPromise;
+  cockpitLoadPromise = new Promise((resolve, reject) => {
+    if (!document.querySelector('link[data-cockpit-css]')) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'vendor/maplibre-gl.css';
+      link.dataset.cockpitCss = '1';
+      document.head.appendChild(link);
+    }
+    const loadScript = (src) => new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = res;
+      s.onerror = () => rej(new Error(`Failed to load ${src}`));
+      document.head.appendChild(s);
+    });
+    const mlReady = window.maplibregl ? Promise.resolve() : loadScript('vendor/maplibre-gl.js');
+    mlReady
+      .then(() => (window.CockpitMath ? Promise.resolve() : loadScript('cockpitmath.js')))
+      .then(() => (window.CockpitFollow ? Promise.resolve() : loadScript('cockpitfollow.js')))
+      .then(() => (window.CockpitPlane ? Promise.resolve() : loadScript('cockpitplane.js')))
+      .then(() => (window.CockpitHud ? Promise.resolve() : loadScript('cockpithud.js')))
+      .then(() => (window.CockpitNav ? Promise.resolve() : loadScript('cockpitnav.js')))
+      .then(() => (window.CockpitView ? Promise.resolve() : loadScript('cockpit.js')))
+      .then(resolve)
+      .catch((err) => { cockpitLoadPromise = null; reject(err); });
+  });
+  return cockpitLoadPromise;
+}
+
+// Loading / failure feedback on the Tail View button in the flight detail panel.
+let tailOpening = false;
+let tailLoadingHex = '';
+function tailButtonFor(hex) {
+  const want = String(hex || '');
+  return Array.from(document.querySelectorAll('[data-act="cockpit"]')).find((b) => String(b.dataset.hex || '') === want) || null;
+}
+function setTailButtonLoading(btn, on) {
+  if (!btn) return;
+  if (on) {
+    if (btn.dataset.tailLabel == null) btn.dataset.tailLabel = btn.textContent;
+    btn.textContent = 'Loading Tail View…';
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+    btn.setAttribute('aria-busy', 'true');
+  } else {
+    if (btn.dataset.tailLabel != null) { btn.textContent = btn.dataset.tailLabel; delete btn.dataset.tailLabel; }
+    btn.disabled = false;
+    btn.classList.remove('is-loading');
+    btn.removeAttribute('aria-busy');
+  }
+}
+function showTailError(btn, msg) {
+  const host = (btn && btn.parentNode) || $('detail-actions');
+  if (!host || !host.parentNode) return;
+  let box = host.parentNode.querySelector('.tail-load-error');
+  if (!msg) { if (box) box.remove(); return; }
+  if (!box) {
+    box = document.createElement('p');
+    box.className = 'tail-load-error';
+    box.setAttribute('role', 'alert');
+    host.parentNode.insertBefore(box, host.nextSibling);
+  }
+  box.textContent = msg;
+}
+
+// Resolves after the next frame has been painted (rAF runs before paint, so defer one task past it).
+function nextPaint() {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(resolve, 0));
+    else setTimeout(resolve, 0);
+  });
+}
+
+async function openCockpitForAircraft(a, btn) {
+  if (!cockpitEnabled() || tailOpening) return;
+  tailOpening = true;
+  const hex = a && a.hex;
+  tailLoadingHex = String(hex || '');
+  const button = btn || tailButtonFor(hex);
+  setTailButtonLoading(button, true);
+  showTailError(button, '');
+  // Let the browser paint the loading state first: when the Tail View scripts are already
+  // cached, loadCockpitAssets() resolves in a microtask and the map init would otherwise
+  // run (and close the detail panel) before "Loading Tail View…" is ever drawn.
+  await nextPaint();
+  try {
+    await loadCockpitAssets();
+    if (!window.CockpitView) throw new Error('Tail View scripts did not load');
+    if (window.CockpitView) {
+      window.CockpitView.open(a, {
+        homeElevM: home && home.elev_m != null ? home.elev_m : 0,
+        ageSec: lastState && lastState.age_s != null ? lastState.age_s : 0,
+        pollSec: lastState && lastState.poll_s != null ? lastState.poll_s : null,
+        units,
+        home: home ? { lat: home.lat, lon: home.lon } : null,
+        // Reuse the detail view's api/track copy when it is for this aircraft (no extra call).
+        track: selectedTrack && selectedTrack.hex === String(a.hex || '').toUpperCase().replace(/^~/, '') ? selectedTrack : null,
+      });
+    }
+    closeDetail();
+    renderFeedHealth();
+  } catch (err) {
+    console.error('Tail View failed to load:', err);
+    // Keep the detail panel open so the inline error is visible and the button can be retried.
+    const again = tailButtonFor(hex) || button;
+    setTailButtonLoading(again, false);
+    const msg = err && /webgl/i.test(String(err.message || err))
+      ? 'Tail View couldn’t start: WebGL is unavailable in this browser.'
+      : 'Tail View couldn’t load. Check your connection and tap Tail View to try again.';
+    showTailError(again, msg);
+  } finally {
+    tailOpening = false;
+    tailLoadingHex = '';
+    const b = tailButtonFor(hex) || button;
+    if (b && b.classList.contains('is-loading')) setTailButtonLoading(b, false);
+  }
+}
 const hubCode = () => (hubInfo() && hubInfo().code) || '';
 
 function drawRangeRings() {
@@ -111,6 +246,7 @@ function buildStatic(d) {
   }
   const legApp = $('leg-approach');
   if (legApp) legApp.textContent = hc ? `${hc} approach` : 'Approach';
+  document.querySelectorAll('.leg-approach-copy').forEach((el) => { el.textContent = hc ? `${hc} approach` : 'Approach'; });
   fitRadius();
   built = true;
   syncSkyGuide();
@@ -187,9 +323,66 @@ map.on('zoomend moveend', declutterMapLabels);
 
 const fmt = (n) => (n == null ? '—' : n.toLocaleString('en-US'));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const routeShort = (r) => (r && r.short ? (r.uncertain ? `${r.short}?` : r.short) : '');
-const routeLong = (r) => (r && r.long ? (r.uncertain ? `${r.long} (uncertain)` : r.long) : '');
+const finiteDeg = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0);
+// Off-corridor (uncertain) routes are stale guesses: never show their city pair anywhere.
+const routeShort = (r) => (r && r.short && !r.uncertain ? r.short : '');
+const ROUTE_UNAVAILABLE_NOTE = 'Live route not available in free database';
 const hintText = (h) => (h && h.hint ? `${h.hint} (guess)` : '');
+const knownRoute = (rte) => Boolean(rte && !rte.uncertain && rte.from && rte.to);
+const coordOk = (lat, lon) => lat != null && lon != null && lat !== '' && lon !== '' && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))
+  && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180;
+function distMiBetween(lat1, lon1, lat2, lon2) {
+  const rad = Math.PI / 180, R_MI = 3958.7613;
+  const p1 = Number(lat1) * rad, p2 = Number(lat2) * rad;
+  const dp = p2 - p1, dl = (Number(lon2) - Number(lon1)) * rad;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * R_MI * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function hubExtras(a) {
+  const phaseLbl = a.dfw_phase && a.dfw_phase !== 'inbound' ? ` · ${a.dfw_phase}` : '';
+  return `${a.eta_min != null ? ` · ~${a.eta_min} min ETA` : (a.toward_dfw ? ' · inbound' : '')}${phaseLbl}`;
+}
+// Flight detail "To ..." row: only when we actually know where the aircraft is heading.
+// 1) known, certain destination with coordinates -> TO <DEST> + distance from the aircraft to it
+// 2) otherwise (no route, VFR GA/heli, uncertain/guessed route, missing coordinates) -> no row
+// Multi-leg (A→B→C) and round-trip (A→B→A) routes: the destination that matters is the end of the
+// leg being flown now, not the last airport of the route (round trips end where they started).
+// Route stops come from route.stops (/api/state) or the selected aircraft's /api/track route_pts.
+function routeStopsFor(a, rte) {
+  if (rte && Array.isArray(rte.stops) && rte.stops.length >= 3) return rte.stops;
+  const tr = typeof selectedTrack !== 'undefined' ? selectedTrack : null;
+  if (tr && a && a.hex && tr.hex === a.hex && Array.isArray(tr.route_pts) && tr.route_pts.length >= 3
+      && !(tr.route && tr.route.uncertain)) return tr.route_pts;
+  return null;
+}
+function activeLegFor(a, rte) {
+  if (!rte || rte.uncertain || !a || !coordOk(a.lat, a.lon)) return null;
+  const stops = routeStopsFor(a, rte);
+  if (!stops) return null;
+  const leg = SkyMath.activeLeg(stops, a);
+  return leg && stops.length >= 3 ? leg : null;
+}
+function destRowInfo(a, rte, hub, units) {
+  const hubU = hub && hub.code ? String(hub.code).toUpperCase() : '';
+  if (rte && rte.to && !rte.uncertain && coordOk(a && a.lat, a && a.lon)) {
+    let to = String(rte.to).toUpperCase();
+    let d = null;
+    const leg = activeLegFor(a, rte);
+    if (leg && leg.to && leg.to.code) {
+      to = String(leg.to.code).toUpperCase();
+      if (coordOk(leg.to.lat, leg.to.lon)) d = distMiBetween(a.lat, a.lon, leg.to.lat, leg.to.lon);
+    } else if (coordOk(rte.to_lat, rte.to_lon)) d = distMiBetween(a.lat, a.lon, rte.to_lat, rte.to_lon);
+    else if (hubU && to === hubU && a.d_dfw != null) d = Number(a.d_dfw);
+    if (d != null && Number.isFinite(d)) {
+      let val = SkyMath.fmtDist(d, units);
+      if (hubU && to === hubU) val += hubExtras(a);
+      return { label: `To ${to}`, value: val };
+    }
+  }
+  // No geometry-only fallback (toward_dfw / landing_dfw): a VFR aircraft heading near the hub would
+  // otherwise flip "TO <HUB>" on and off as it banks.
+  return null;
+}
 const ownerShort = (a) => (a && a.owner && (a.owner.short || a.owner.name) ? (a.owner.short || a.owner.name) : '');
 const vArrow = (a) => (a.vrate != null && a.vrate >= 250 ? '▲ ' : a.vrate != null && a.vrate <= -250 ? '▼ ' : '');
 
@@ -204,11 +397,11 @@ function iconFor(a, label) {
   const ownStr = (a.biz || a.mil || a.ga || kind === 'ga' || kind === 'heli' || !rteStr) ? ownerShort(a) : '';
   const bits = [rteStr, !ownStr && a.ga ? [a.reg, a.type].filter(Boolean).join(' · ') : '', hintText(a.hint)].filter(Boolean);
   const hc = hubCode();
-  const sub = a.ground ? 'ground' : `${vArrow(a)}${SkyMath.fmtAlt(a.alt, units)} · ${SkyMath.fmtSpeed(a.gs, units)}${a.watched && a.eta_min != null ? ` · ~${a.eta_min} min${hc ? ` to ${hc}` : ''}` : ''}`;
+  const sub = a.ground ? 'ground' : `${vArrow(a)}${SkyMath.fmtAlt(a.alt, units)} · ${SkyMath.fmtSpeed(a.gs, units)}${a.watched && Number.isFinite(Number(a.eta_min)) ? ` · ~${Math.round(Number(a.eta_min))} min${hc ? ` to ${esc(hc)}` : ''}` : ''}`;
   const ownLine = ownStr ? `<small class="own-lbl">${esc(ownStr)}</small>` : '';
   const mid = bits.length ? `<small class="rte">${esc(bits.join(' · '))}</small>` : '';
   const ring = (a.watched || a.emergency) ? '<div class="ring"></div>' : '';
-  const html = `<div class="${cls}">${ring}<div style="transform:rotate(${a.track || 0}deg)">${AircraftIcons.svg(a)}</div><div class="lbl">${name}${milBadge}${bizBadge}${sqBadge}${ownLine}${mid}<small>${sub}</small></div></div>`;
+  const html = `<div class="${cls}">${ring}<div style="transform:rotate(${finiteDeg(a.track)}deg)">${AircraftIcons.svg(a)}</div><div class="lbl">${name}${milBadge}${bizBadge}${sqBadge}${ownLine}${mid}<small>${sub}</small></div></div>`;
   return L.divIcon({ className: '', html, iconSize: [30, 30], iconAnchor: [15, 15] });
 }
 
@@ -466,6 +659,9 @@ function render(d) {
   const srcLbl = d.source === 'adsb.lol' ? 'adsb.lol (ODbL)' : (d.source === 'local-adsb' ? 'Local SDR' : d.source);
   f.textContent = d.feed_ok ? `Live · ${srcLbl}` : `Feed problem, showing last data (${d.feed_error || 'unknown'})`;
   f.classList.toggle('bad', !d.feed_ok);
+  feedLink.unreachable = false;
+  feedLink.state = d;
+  renderFeedHealth();
   renderCards(d.watched, d.drive, acByHex);
   renderFilterBar(d.aircraft);
   renderFpvBar(d.watched);
@@ -485,6 +681,9 @@ function render(d) {
   if (detailHex && $('detail').open) {
     const live = acByHex.get(detailHex);
     if (live) renderFlightDetail(live);
+  }
+  if (window.CockpitView && window.CockpitView.isOpen()) {
+    window.CockpitView.onState(d);
   }
 }
 
@@ -555,9 +754,9 @@ function renderRecent(list, radMi) {
     const desc = AircraftNames.describe(p);
     const meta = [desc.airline || ownerShort(p), routeShort(p.route), desc.model || p.type || (p.ga ? p.reg : '')].filter(Boolean).join(' · ');
     const pill = p.active ? '<span class="rec-pill">Now</span>' : (p.live ? '<span class="rec-pill live">In area</span>' : '');
-    const sub = `${SkyMath.fmtDist(p.min_d_mi, units)} · ${p.max_el_deg}° up · ${vArrow(p)}${SkyMath.fmtAlt(p.alt, units)}${p.gs != null ? ` · ${SkyMath.fmtSpeed(p.gs, units)}` : ''}`;
+    const sub = `${SkyMath.fmtDist(p.min_d_mi, units)} · ${esc(p.max_el_deg ?? '—')}° up · ${vArrow(p)}${SkyMath.fmtAlt(p.alt, units)}${p.gs != null ? ` · ${SkyMath.fmtSpeed(p.gs, units)}` : ''}`;
     const age = p.active ? 'now' : relAgo(p.closest_at);
-    return `<button type="button" class="${cls}" role="listitem" data-rec-idx="${idx}"><span class="rec-ic" style="transform:rotate(${p.track || 0}deg)">${AircraftIcons.svg(p)}</span><span class="rec-main"><span class="rec-top"><span class="rec-call">${call}</span>${pill}${meta ? `<span class="rec-meta">${esc(meta)}</span>` : ''}</span><span class="rec-sub">${sub}</span></span><span class="rec-age">${age}</span></button>`;
+    return `<button type="button" class="${cls}" role="listitem" data-rec-idx="${idx}"><span class="rec-ic" style="transform:rotate(${finiteDeg(p.track)}deg)">${AircraftIcons.svg(p)}</span><span class="rec-main"><span class="rec-top"><span class="rec-call">${call}</span>${pill}${meta ? `<span class="rec-meta">${esc(meta)}</span>` : ''}</span><span class="rec-sub">${sub}</span></span><span class="rec-age">${age}</span></button>`;
   }).join('');
   if (root._html !== html) { root.innerHTML = html; root._html = html; }
 }
@@ -579,7 +778,7 @@ function renderRssiSignal(rssi, msgs) {
   const qual = lvl >= 4 ? 'Strong' : lvl === 3 ? 'Good' : lvl === 2 ? 'Fair' : 'Weak';
   const bars = [1, 2, 3, 4, 5].map((i) => `<i${i <= lvl ? ' class="on"' : ''}></i>`).join('');
   const msgTxt = msgs != null ? ` <span class="rssi-meta">· ${fmt(msgs)} msgs</span>` : '';
-  return `<span class="rssi-row"><span class="rssi-bars lvl-${lvl}" aria-hidden="true">${bars}</span><b>${rssi} dBFS</b> <span class="rssi-qual lvl-${lvl}">${qual}</span>${msgTxt}</span>`;
+  return `<span class="rssi-row"><span class="rssi-bars lvl-${lvl}" aria-hidden="true">${bars}</span><b>${esc(rssi)} dBFS</b> <span class="rssi-qual lvl-${lvl}">${qual}</span>${msgTxt}</span>`;
 }
 
 function renderFlightDetail(a) {
@@ -615,22 +814,29 @@ function renderFlightDetail(a) {
   }
   const compassOct = (deg) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 
-  const routeBanner = (rte && rte.from && rte.to)
-    ? `<div class="dlg-route${rte.uncertain ? ' uncertain' : ''}"><div class="dlg-ep"><b>${esc(rte.from)}</b><span>${esc(rte.from_city || rte.from_name || 'Origin')}</span></div><div class="dlg-mid" aria-hidden="true">✈</div><div class="dlg-ep right"><b>${esc(rte.to)}${rte.uncertain ? '?' : ''}</b><span>${esc(rte.to_city || rte.to_name || 'Destination')}</span></div></div>`
+  // Multi-leg / round-trip: the banner shows the active leg (e.g. DFW → BMI while outbound on
+  // DFW→BMI→DFW) and keeps the whole route as context underneath.
+  const leg = rte && !rte.uncertain ? activeLegFor(a, rte) : null;
+  const legFrom = leg && leg.from ? leg.from : null;
+  const legTo = leg && leg.to ? leg.to : null;
+  const bFrom = legFrom && legFrom.code ? legFrom.code : (rte && rte.from);
+  const bTo = legTo && legTo.code ? legTo.code : (rte && rte.to);
+  const bFromSub = legFrom ? (legFrom.city || legFrom.name || 'Origin') : (rte && (rte.from_city || rte.from_name || 'Origin'));
+  const bToSub = legTo ? (legTo.city || legTo.name || 'Destination') : (rte && (rte.to_city || rte.to_name || 'Destination'));
+  const wholeRoute = leg && rte.short ? `<div class="dlg-route-legs">${esc(rte.short)}</div>` : '';
+  const routeBanner = (rte && rte.from && rte.to && !rte.uncertain)
+    ? `<div class="dlg-route${rte.uncertain ? ' uncertain' : ''}"><div class="dlg-ep"><b>${esc(bFrom)}</b><span>${esc(bFromSub)}</span></div><div class="dlg-mid" aria-hidden="true">✈</div><div class="dlg-ep right"><b>${esc(bTo)}</b><span>${esc(bToSub)}</span></div>${wholeRoute}</div>`
     : '';
 
   const tiles = `<div class="dlg-tiles">
     <div class="dlg-tile"><span>Altitude</span><b>${a.ground ? 'GND' : SkyMath.fmtAlt(a.alt, units)}</b><small class="${vrCls}">${vrSub || '&nbsp;'}</small></div>
     <div class="dlg-tile"><span>Speed</span><b>${SkyMath.fmtSpeed(a.gs, units)}</b><small>${a.gs != null ? SkyMath.fmtSpeedSecondary(a.gs, units) : '&nbsp;'}</small></div>
-    <div class="dlg-tile"><span>Heading</span><b>${a.track != null ? `${a.track}°<span class="hdg-arrow" style="transform:rotate(${a.track}deg)">▲</span>` : '—'}</b><small>${a.track != null ? compassOct(a.track) : '&nbsp;'}</small></div>
-    <div class="dlg-tile"><span>Home</span><b>${SkyMath.fmtDist(a.d_home, units)}</b><small>${a.max_el_deg != null ? `${a.max_el_deg}° peak` : 'distance'}</small></div>
+    <div class="dlg-tile"><span>Heading</span><b>${a.track != null && Number.isFinite(Number(a.track)) ? `${Math.round(Number(a.track))}°<span class="hdg-arrow" style="transform:rotate(${finiteDeg(a.track)}deg)">▲</span>` : '—'}</b><small>${a.track != null && Number.isFinite(Number(a.track)) ? compassOct(Number(a.track)) : '&nbsp;'}</small></div>
+    <div class="dlg-tile"><span>Home</span><b>${SkyMath.fmtDist(a.d_home, units)}</b><small>${a.max_el_deg != null && Number.isFinite(Number(a.max_el_deg)) ? `${Math.round(Number(a.max_el_deg))}° peak` : 'distance'}</small></div>
   </div>`;
 
   const hc = hubCode();
-  const phaseLbl = a.dfw_phase && a.dfw_phase !== 'inbound' ? ` · ${a.dfw_phase}` : '';
-  const dfwVal = hc && a.d_dfw != null
-    ? `${SkyMath.fmtDist(a.d_dfw, units)}${a.eta_min != null ? ` · ~${a.eta_min} min ETA` : (a.toward_dfw ? ' · inbound' : '')}${phaseLbl}`
-    : '';
+  const destRow = destRowInfo(a, rte, hubInfo(), units);
   const sqVal = a.squawk
     ? `${esc(a.squawk)}${a.emergency ? ` (${esc(a.emergency.toUpperCase())})` : ''}`
     : '';
@@ -653,10 +859,10 @@ function renderFlightDetail(a) {
     ${desc.airline ? row('Airline', esc(desc.airline)) : ''}
     ${ownerVal ? row('Owner', ownerVal) : ''}
     ${tags ? row('Category', esc(tags)) : ''}
-    ${rte && rte.uncertain ? row('Route note', `${esc(routeLong(rte))}`, 'uncertain') : ''}
-    ${hc ? row(`To ${hc}`, dfwVal) : ''}
+    ${rte && rte.uncertain ? row('Route note', esc(ROUTE_UNAVAILABLE_NOTE), 'uncertain') : ''}
+    ${destRow ? row(esc(destRow.label), esc(destRow.value)) : ''}
     ${aircraftVal ? row('Aircraft', aircraftVal) : ''}
-    ${row('Tail / Hex', [a.reg, a.hex].filter(Boolean).join(' · '))}
+    ${row('Tail / Hex', esc([a.reg, a.hex].filter(Boolean).join(' · ')))}
     ${a.rssi != null ? row('Signal', renderRssiSignal(a.rssi, a.msgs)) : ''}
     ${sqVal ? row('Squawk', sqVal, a.emergency ? 'alert' : '') : ''}
     ${a.hint && a.hint.hint ? row('Near a field', `${esc(hintText(a.hint))}. ${esc(a.hint.note || '')}`, 'guess') : ''}
@@ -669,14 +875,21 @@ function renderFlightDetail(a) {
       ? `<button type="button" class="dlg-btn danger" data-act="unwatch" data-id="${esc(w.id)}">Stop watching</button>`
       : `<button type="button" class="dlg-btn primary" data-act="watch" data-q="${esc(watchQuery)}">Watch flight</button>`;
     const focusBtns = [];
-    if (a.hex) focusBtns.push(`<button type="button" class="dlg-btn" data-act="fullpath" data-hex="${esc(a.hex)}">Full path</button>`);
+    if (a.hex && knownRoute(rte)) focusBtns.push(`<button type="button" class="dlg-btn" data-act="fullpath" data-hex="${esc(a.hex)}">Full path</button>`);
     if (!a._historical && !a.ground && a.lat != null) {
       if (view !== 'map') focusBtns.push(`<button type="button" class="dlg-btn" data-act="map" data-hex="${esc(a.hex)}">Show on map</button>`);
       else focusBtns.push(`<button type="button" class="dlg-btn" data-act="map" data-hex="${esc(a.hex)}">Center on map</button>`);
       focusBtns.push(`<button type="button" class="dlg-btn" data-act="fpv" data-hex="${esc(a.hex)}">Aim 3D view</button>`);
     }
+    if (cockpitEnabled()) {
+      focusBtns.push(`<button type="button" class="dlg-btn" data-act="cockpit" data-hex="${esc(a.hex || '')}">Tail View</button>`);
+    }
     actions.innerHTML = watchBtn + focusBtns.join('');
     actions.hidden = false;
+    // A live refresh re-renders the buttons; keep the Tail View loading state while its scripts load.
+    if (tailOpening && tailLoadingHex && String(a.hex || '') === tailLoadingHex) {
+      setTailButtonLoading(actions.querySelector('[data-act="cockpit"]'), true);
+    }
   } else {
     actions.hidden = true;
   }
@@ -696,9 +909,9 @@ function renderTrackPill() {
   const tr = selectedTrack && selectedTrack.hex === selectedHex ? selectedTrack : null;
   const call = (a && (a.callsign || a.reg || a.hex)) || selectedHex;
   const rte = (tr && tr.route) || (a && a.route);
-  const sub = rte && rte.short
+  const sub = rte && rte.short && !rte.uncertain
     ? routeShort(rte)
-    : (tr && tr.trail && tr.trail.length > 1 ? `${tr.trail.length} track pts` : 'Full path');
+    : (tr && tr.trail && tr.trail.length > 1 ? `${tr.trail.length} track pts` : (knownRoute(rte) ? 'Full path' : 'Selected flight'));
   $('track-pill-lbl').innerHTML = `${esc(call)}<small>${esc(sub)}</small>`;
   $('track-fit').hidden = view !== 'map';
   pill.hidden = false;
@@ -716,32 +929,38 @@ function drawFullPath() {
   const curPos = a && a.lat != null ? (a._historical ? [a.lat, a.lon] : glide(a, performance.now())) : null;
   const rpts = (tr && tr.route_pts && tr.route_pts.length >= 2) ? tr.route_pts : [];
 
-  // 1. Full Origin -> Aircraft -> Destination great-circle path
+  // 1. Route path. Multi-leg / round-trip routes follow the active leg (SkyMath.fullPathPlan):
+  //    - round trip A→B→A: only the active leg (leg origin → plane solid, plane → leg destination dashed)
+  //    - linear multi-leg A→B→C: flown legs solid, active leg split at the plane, later legs dashed
+  //    - simple A→B: origin → plane solid, plane → destination dashed (unchanged)
   if (rpts.length >= 2) {
-    const orig = rpts[0], dest = rpts[rpts.length - 1];
     const flownCol = isWatched ? '#ff4fd8' : '#5ec8ff';
     const remCol = isWatched ? '#ff4fd8' : '#ffb347';
-    if (curPos) {
-      const toPlane = SkyMath.greatCircle(orig.lat, orig.lon, curPos[0], curPos[1], 44);
-      L.polyline(toPlane, { color: flownCol, weight: 2.5, opacity: 0.62, interactive: false }).addTo(fullPathLayer);
-      const fromPlane = SkyMath.greatCircle(curPos[0], curPos[1], dest.lat, dest.lon, 44);
-      L.polyline(fromPlane, { color: remCol, weight: 2.4, opacity: 0.82, dashArray: '8 8', interactive: false }).addTo(fullPathLayer);
-    } else {
-      for (let i = 0; i < rpts.length - 1; i++) {
-        const arc = SkyMath.greatCircle(rpts[i].lat, rpts[i].lon, rpts[i + 1].lat, rpts[i + 1].lon, 44);
+    const simple = rpts.length === 2;
+    const state = a ? { lat: a.lat, lon: a.lon, track: a.track, vrate: a.vrate } : null;
+    const plan = SkyMath.fullPathPlan(rpts, curPos, state);
+    for (const ln of plan.lines) {
+      const arc = SkyMath.greatCircle(ln.a[0], ln.a[1], ln.b[0], ln.b[1], 44);
+      if (ln.kind === 'flown') {
+        L.polyline(arc, { color: flownCol, weight: 2.5, opacity: 0.62, interactive: false }).addTo(fullPathLayer);
+      } else if (ln.kind === 'remaining') {
+        L.polyline(arc, { color: remCol, weight: 2.4, opacity: 0.82, dashArray: '8 8', interactive: false }).addTo(fullPathLayer);
+      } else if (simple) {
         L.polyline(arc, { color: flownCol, weight: 2.4, opacity: 0.72, dashArray: '8 6', interactive: false }).addTo(fullPathLayer);
+      } else {
+        L.polyline(arc, { color: remCol, weight: 2.4, opacity: 0.72, dashArray: '8 6', interactive: false }).addTo(fullPathLayer);
       }
     }
-    for (let i = 0; i < rpts.length; i++) {
-      const ep = rpts[i];
-      const isDest = i === rpts.length - 1;
-      L.circleMarker([ep.lat, ep.lon], {
+    const destCode = plan.destCode ? String(plan.destCode).toUpperCase() : null;
+    for (const m of plan.markers) {
+      const isDest = destCode ? String(m.code || '').toUpperCase() === destCode : Boolean(m.dest);
+      L.circleMarker([m.lat, m.lon], {
         radius: 5, color: isWatched ? '#ff4fd8' : (isDest ? '#ffb347' : '#5ec8ff'),
         fillColor: '#04060a', fillOpacity: 1, weight: 2, interactive: false,
       }).addTo(fullPathLayer);
       const cls = ['route-ep', isDest ? 'dest' : '', isWatched ? 'watched' : ''].filter(Boolean).join(' ');
-      L.marker([ep.lat, ep.lon], {
-        icon: L.divIcon({ className: '', html: `<div class="${cls}">${esc(ep.code)}</div>`, iconAnchor: [-10, 10] }),
+      L.marker([m.lat, m.lon], {
+        icon: L.divIcon({ className: '', html: `<div class="${cls}">${esc(m.code)}</div>`, iconAnchor: [-10, 10] }),
         interactive: false, keyboard: false, zIndexOffset: 900,
       }).addTo(fullPathLayer);
     }
@@ -869,11 +1088,11 @@ function openAirport(a) {
   subEl.hidden = !a.city;
   const w = a.weather || {};
   $('detail-body').innerHTML = `<dl>
-    ${row('Location', [a.city, a.d_home != null ? `${SkyMath.fmtDist(a.d_home, units)} from home` : ''].filter(Boolean).join(' · '))}
+    ${row('Location', esc([a.city, a.d_home != null ? `${SkyMath.fmtDist(a.d_home, units)} from home` : ''].filter(Boolean).join(' · ')))}
     ${row('Elevation', a.elev_ft != null ? SkyMath.fmtAlt(a.elev_ft, units) : '')}
-    ${row('Weather', w.brief || w.note || 'No live report')}
-    ${row('Wind', w.wind)}
-    ${row('Visibility', w.vis)}
+    ${row('Weather', esc(w.brief || w.note || 'No live report'))}
+    ${row('Wind', w.wind ? esc(w.wind) : '')}
+    ${row('Visibility', w.vis ? esc(w.vis) : '')}
     ${row('Temperature', w.temp_f != null ? SkyMath.fmtTemp(w.temp_f, units) : '')}
     ${w.raw ? row('METAR', esc(w.raw)) : ''}
     ${w.note ? row('Note', esc(w.note)) : ''}
@@ -938,6 +1157,12 @@ $('detail-actions').addEventListener('click', async (e) => {
   } else if (act === 'fpv') {
     closeDetail();
     focusAircraftByHex(btn.dataset.hex, 'fpv');
+  } else if (act === 'cockpit') {
+    const hex = btn.dataset.hex;
+    const ac = (lastState && lastState.aircraft && lastState.aircraft.find((x) => x.hex === hex))
+      || (lastState && lastState.overhead && lastState.overhead.find((x) => x.hex === hex))
+      || null;
+    openCockpitForAircraft(ac, btn);
   }
 });
 
@@ -963,7 +1188,7 @@ const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], { hour: '
 function leaveLine(w, dr) {
   if (w.leave_by == null) return '';
   const who = esc(w.label || w.query);
-  const where = w.terminal ? `Terminal ${w.terminal} arrivals` : 'arrivals';
+  const where = w.terminal ? `Terminal ${esc(w.terminal)} arrivals` : 'arrivals';
   const urgent = w.leave_in_min <= 0;
   const head = urgent ? `Leave now for ${who} · ${where}` : `Leave by ${clock(w.leave_by)} · ${where}`;
   const route = dr && dr.traffic ? (dr.pref === 'tolls' ? 'tolls' : 'no tolls') : 'no traffic';
@@ -987,12 +1212,12 @@ function renderCards(list, dr, acByHex) {
     const etaBox = (w.status === 'landing' || w.status === 'inbound') && w.eta_min != null
       ? `<div class="eta-box"><div class="eta">~${w.eta_min}m</div><span class="eta-unit">${hc ? `to ${esc(hc)}` : 'ETA'}</span></div>`
       : '';
-    const rteStrip = (w.route && w.route.from && w.route.to)
-      ? `<div class="card-rte-strip${w.route.uncertain ? ' uncertain' : ''}"><span class="rte-code">${esc(w.route.from)}</span><span class="rte-arrow" aria-hidden="true">✈</span><span class="rte-code">${esc(w.route.to)}${w.route.uncertain ? '?' : ''}</span></div>`
+    const rteStrip = (w.route && w.route.from && w.route.to && !w.route.uncertain)
+      ? `<div class="card-rte-strip${w.route.uncertain ? ' uncertain' : ''}"><span class="rte-code">${esc(w.route.from)}</span><span class="rte-arrow" aria-hidden="true">✈</span><span class="rte-code">${esc(w.route.to)}</span></div>`
       : '';
     const hero = (etaBox || rteStrip) ? `<div class="card-hero">${etaBox}${rteStrip}</div>` : '';
-    const cities = (w.route && (w.route.from_city || w.route.to_city))
-      ? `<p class="rte-cities">${esc([w.route.from_city || w.route.from_name, w.route.to_city || w.route.to_name].filter(Boolean).join(' → '))}${w.route.uncertain ? ' (uncertain)' : ''}</p>`
+    const cities = (w.route && !w.route.uncertain && (w.route.from_city || w.route.to_city))
+      ? `<p class="rte-cities">${esc([w.route.from_city || w.route.from_name, w.route.to_city || w.route.to_name].filter(Boolean).join(' → '))}</p>`
       : '';
     let telemetry = '';
     let prog = '';
@@ -1004,7 +1229,7 @@ function renderCards(list, dr, acByHex) {
       const distTxt = SkyMath.fmtDist(w.d_home, units);
       const fourthK = hc && (w.status === 'landing' || w.status === 'inbound') && live && live.d_dfw != null ? hc : 'HDG';
       const fourthV = fourthK === hc && hc ? SkyMath.fmtDist(live.d_dfw, units) : (live && live.track != null ? `${live.track}°` : '—');
-      telemetry = `<div class="card-grid"><div class="cg-cell"><span class="cg-k">Alt</span><span class="cg-v ${altCls}">${altTxt}</span></div><div class="cg-cell"><span class="cg-k">Speed</span><span class="cg-v">${spdTxt}</span></div><div class="cg-cell"><span class="cg-k">Home</span><span class="cg-v">${distTxt}</span></div><div class="cg-cell"><span class="cg-k">${fourthK}</span><span class="cg-v">${fourthV}</span></div></div>`;
+      telemetry = `<div class="card-grid"><div class="cg-cell"><span class="cg-k">Alt</span><span class="cg-v ${altCls}">${altTxt}</span></div><div class="cg-cell"><span class="cg-k">Speed</span><span class="cg-v">${spdTxt}</span></div><div class="cg-cell"><span class="cg-k">Home</span><span class="cg-v">${distTxt}</span></div><div class="cg-cell"><span class="cg-k">${esc(fourthK)}</span><span class="cg-v">${esc(fourthV)}</span></div></div>`;
       if ((w.status === 'landing' || w.status === 'inbound') && live && live.d_dfw != null) {
         const pct = Math.max(8, Math.min(98, Math.round((1 - Math.min(live.d_dfw, 60) / 60) * 100)));
         prog = `<div class="card-prog" aria-hidden="true"><span style="width:${pct}%"></span></div>`;
@@ -1018,7 +1243,7 @@ function renderCards(list, dr, acByHex) {
     const rmCls = (w.landed_min != null || w.stale) ? ' class="btn-dismiss"' : '';
     const rmTxt = (w.landed_min != null || w.stale) ? 'Dismiss' : 'Remove';
     const titleTag = w.label ? `<span class="card-tag">${esc(w.query)}</span>` : '';
-    return `<article class="card ${w.status}${trackable ? ' trackable' : ''}"${trackable ? ` data-hex="${esc(w.hex)}"` : ''}><h2><span class="card-title-wrap"><span>${esc(w.label || w.query)}</span>${titleTag}${phaseBadge}${landedBadge}</span><span class="card-btns">${locateBtn}<button type="button"${rmCls} data-id="${w.id}" aria-label="Stop watching ${esc(w.label || w.query)}">${rmTxt}</button></span></h2>${metaLine}${hero}${cities}${telemetry}${prog}${hint}${msgLine}${leaveLine(w, dr)}</article>`;
+    return `<article class="card ${esc(w.status)}${trackable ? ' trackable' : ''}"${trackable ? ` data-hex="${esc(w.hex)}"` : ''}><h2><span class="card-title-wrap"><span>${esc(w.label || w.query)}</span>${titleTag}${phaseBadge}${landedBadge}</span><span class="card-btns">${locateBtn}<button type="button"${rmCls} data-id="${esc(w.id)}" aria-label="Stop watching ${esc(w.label || w.query)}">${rmTxt}</button></span></h2>${metaLine}${hero}${cities}${telemetry}${prog}${hint}${msgLine}${leaveLine(w, dr)}</article>`;
   }).join('');
   if (root._html !== html) { root.innerHTML = html; root._html = html; }
 }
@@ -1045,6 +1270,17 @@ function renderFpvBar(watched) {
   if (bar._html !== html) { bar.innerHTML = html; bar._html = html; }
   bar.hidden = view !== 'fpv' || kiosk;
 }
+
+// <= 720px 3D Yard: publish the HUD's bottom edge so #fpv-bar can sit below it (style.css).
+(function syncFpvHudBottom() {
+  const hud = $('hud');
+  if (!hud) return;
+  const set = () => document.documentElement.style.setProperty('--fpv-hud-bottom', hud.getBoundingClientRect().bottom.toFixed(1) + 'px');
+  set();
+  if (window.ResizeObserver) new ResizeObserver(set).observe(hud);
+  addEventListener('resize', set);
+  addEventListener('orientationchange', set);
+})();
 
 Fpv.setOnCompassChange((on, note) => {
   clearTimeout(compassNoteTimer);
@@ -1087,6 +1323,7 @@ function setView(v, push) {
   $('compass').toggleAttribute('hidden', v !== 'map');
   $('fpv-bar').hidden = v !== 'fpv' || kiosk;
   $('wx-key').hidden = !radarOn || v !== 'map';
+  if (window.AirspaceLayer) window.AirspaceLayer.setView(v);
   syncSkyGuide();
   syncDemoBadgeVisibility();
   Sky.setActive(v === 'sky');
@@ -1129,6 +1366,7 @@ function setUnits(u, save) {
   $('alt-key').title = metric ? 'Trail altitude scale: surface to 12,000 m' : 'Trail altitude scale: surface to 40,000 ft';
   Sky.setUnits(units);
   Fpv.setUnits(units);
+  if (window.CockpitView && window.CockpitView.setUnits) window.CockpitView.setUnits(units);
   drawRangeRings();
   updateKioskLink();
   if (lastState) {
@@ -1193,10 +1431,94 @@ async function fetchMeta() {
     document.body.classList.toggle('demo-mode', isDemo);
     syncDemoControls(isDemo, isRo);
     if (lastState) applyState(lastState);
+    syncAirspace();
   } catch (_) {}
 }
 
+// Airspace zones layer (graduated ON by default, including DEMO_MODE with server-side cached FAA data).
+// Its scripts are only downloaded when enabled, so an opted-out install loads nothing.
+let airspaceState = 'off';  // off | loading | ready | failed
+function airspaceEnabled() {
+  return Boolean(metaCache && metaCache.airspace_enabled);
+}
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src; s.async = false;
+    s.onload = resolve; s.onerror = () => reject(new Error(src));
+    document.body.appendChild(s);
+  });
+}
+async function syncAirspace() {
+  if (!airspaceEnabled()) {
+    if (window.AirspaceLayer) window.AirspaceLayer.destroy();
+    if (airspaceState === 'ready') airspaceState = 'off';
+    return;
+  }
+  if (airspaceState === 'loading' || airspaceState === 'failed') return;
+  if (airspaceState === 'ready' && window.AirspaceLayer) return;
+  airspaceState = 'loading';
+  try {
+    if (!window.AirspaceMath) await loadScriptOnce('airspacemath.js');
+    if (!window.AirspaceLayer) await loadScriptOnce('airspace.js');
+    if (!airspaceEnabled()) { airspaceState = 'off'; return; }
+    window.AirspaceLayer.init({ map, L, view });
+    airspaceState = 'ready';
+  } catch (_) {
+    airspaceState = 'failed';
+  }
+}
+
 let pollTimer = 0, sse = null, sseFailures = 0;
+// Feed health pill: rate-limit / backoff / unavailable / reconnecting (never fails silently).
+const feedLink = { state: null, reconnecting: false, unreachable: false };
+let feedHealthEl = null;
+function fallbackFeedHealth(info) {
+  const s = info.state;
+  if (info.unreachable) return { show: true, text: 'Server unreachable · retrying…', kind: 'bad' };
+  if (s && s.feed_ok === false) return { show: true, text: 'Feed unavailable · retrying…', kind: 'bad' };
+  if (s && (s.feed_limited || s.feed_backoff)) {
+    const n = Number(s.poll_s);
+    const secs = Number.isFinite(n) && n > 0 ? `${Math.round(n * 10) / 10}s` : '';
+    if (s.feed_limited) return { show: true, text: secs ? `Rate-limited · backing off to ${secs}` : 'Rate-limited · backing off', kind: 'warn' };
+    return { show: true, text: secs ? `Feed backing off · ${secs}` : 'Feed backing off', kind: 'warn' };
+  }
+  if (info.reconnecting) return { show: true, text: 'Reconnecting…', kind: 'info' };
+  return { show: false, text: '', kind: '' };
+}
+function renderFeedHealth() {
+  const feed = $('feed');
+  if (!feed || !feed.parentNode) return;
+  if (!feedHealthEl) {
+    feedHealthEl = document.createElement('span');
+    feedHealthEl.id = 'feed-health';
+    feedHealthEl.className = 'feed-health';
+    feedHealthEl.setAttribute('role', 'status');
+    feedHealthEl.setAttribute('aria-live', 'polite');
+    feedHealthEl.hidden = true;
+    feed.parentNode.insertBefore(feedHealthEl, feed.nextSibling);
+  }
+  const fmt = window.CockpitHud && typeof window.CockpitHud.formatFeedHealth === 'function'
+    ? window.CockpitHud.formatFeedHealth : fallbackFeedHealth;
+  const v = fmt(feedLink);
+  feedHealthEl.hidden = !v.show;
+  feedHealthEl.textContent = v.show ? v.text : '';
+  feedHealthEl.className = 'feed-health' + (v.kind ? ' ' + v.kind : '');
+  if (window.CockpitView && typeof window.CockpitView.setFeedHealth === 'function') {
+    window.CockpitView.setFeedHealth(feedLink);
+  }
+}
+// Fallback polling (only when SSE is unavailable). Idle 2D map keeps POLL_MS. While Tail View is open,
+// follow the Tail View refresh choice, never faster than the server's poll_s (backoff always wins).
+function fallbackPollDelayMs() {
+  const cv = window.CockpitView;
+  const H = window.CockpitHud;
+  if (!cv || typeof cv.isOpen !== 'function' || !cv.isOpen() || !H || typeof H.tailStatePollDelayMs !== 'function') return POLL_MS;
+  const demo = isDemoMode();
+  const choice = demo ? 10 : (typeof cv.getRefreshSec === 'function' ? cv.getRefreshSec() : 2);
+  return H.tailStatePollDelayMs(POLL_MS, true, choice, lastState && lastState.poll_s, demo);
+}
+
 async function poll() {
   clearTimeout(pollTimer);
   try {
@@ -1206,8 +1528,10 @@ async function poll() {
     applyState(await r.json());
   } catch (e) {
     const f = $('feed'); f.textContent = 'Can’t reach the server, retrying…'; f.classList.add('bad');
+    feedLink.unreachable = true;
+    renderFeedHealth();
   } finally {
-    if (!sse) pollTimer = setTimeout(poll, POLL_MS);
+    if (!sse) pollTimer = setTimeout(poll, fallbackPollDelayMs());
   }
 }
 
@@ -1218,11 +1542,13 @@ function startStream() {
   sse = es;
   es.addEventListener('state', (ev) => {
     sseFailures = 0;
+    if (feedLink.reconnecting) { feedLink.reconnecting = false; renderFeedHealth(); }
     clearTimeout(pollTimer);
     try { applyState(JSON.parse(ev.data)); } catch (_) {}
   });
   es.onerror = () => {
     sseFailures++;
+    if (!feedLink.reconnecting) { feedLink.reconnecting = true; renderFeedHealth(); }
     if (sseFailures >= 2) {
       try { es.close(); } catch (_) {}
       sse = null;
@@ -1323,7 +1649,7 @@ document.addEventListener('keydown', (e) => {
   if (kiosk || e.metaKey || e.ctrlKey || e.altKey) return;
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if ($('detail').open || (demoModal && demoModal.open)) return;
+  if ($('detail').open || (demoModal && demoModal.open) || document.body.classList.contains('cockpit-open')) return;
   const k = e.key.toLowerCase();
   if (k === '1') setView('sky', true);
   else if (k === '2') setView('fpv', true);

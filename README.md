@@ -11,7 +11,7 @@
 
 **Live demo:** [https://overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com) *(NYC / JFK · read-only)*
 
-*A dark-console flight radar map, ceiling projector view, 3D backyard AR viewer, global live storm radar, ISS/Tiangong/Hubble satellite pass tracker, private-jet owner lookup, airport pickup countdown, and real-time sky observatory — all inside one hardened read-only container.*
+*A dark-console flight radar map, ceiling projector view, 3D backyard AR viewer, 3D Tail View chase camera, US FAA Airspace Zones overlay, global live storm radar, ISS/Tiangong/Hubble satellite pass tracker, private-jet owner lookup, airport pickup countdown, and real-time sky observatory — all inside one hardened read-only container, on desktop and mobile.*
 
 </div>
 
@@ -34,6 +34,24 @@
 
 ![OverMyHouse 3D Backyard View](docs/screenshots/3d-yard.png)
 
+### 4. Tail View — 3D Chase Camera
+*Follow any selected aircraft from behind (flight details → **Tail View**). Original procedural 3D models for fixed-wing aircraft **and helicopters** (animated rotors), a green telemetry HUD, destination pointer and minimap, day/twilight/night sky, and free 3D buildings and terrain from **OpenFreeMap** and **AWS Terrarium** via **MapLibre GL JS**. Refresh picker **2s** / **4s** / **10s** (locked to **10s** in the public demo). On by default (`TAIL_VIEW_ENABLED=1`); hide it with `TAIL_VIEW_ENABLED=0` or `?tail=0`.*
+
+![OverMyHouse Tail View behind an aircraft over the New York City area](docs/screenshots/tail-view.png)
+
+### 5. Airspace Zones on the Map
+*Toggle **Airspace** on the Map to see US FAA **Class B/C/D** airspace, restricted / prohibited / warning / alert / MOA areas, and long-term national defense **TFR** areas, with a legend and plain-English details. Fetched and cached server-side from free FAA ArcGIS services (US coverage only). On by default (`AIRSPACE_ENABLED=1`); hide it with `AIRSPACE_ENABLED=0` or `?airspace=0`.*
+
+![OverMyHouse Map with Airspace Zones over New York City](docs/screenshots/airspace.png)
+
+### 6. Mobile Layout
+*The same views on a phone: a responsive Map with touch-friendly controls, and Tail View with a compact HUD.*
+
+<p align="center">
+  <img src="docs/screenshots/mobile-map.png" alt="OverMyHouse Map on mobile over New York City" width="300">
+  <img src="docs/screenshots/mobile-tail-view.png" alt="OverMyHouse Tail View on mobile" width="300">
+</p>
+
 ---
 
 ## 💡 Why OverMyHouse?
@@ -41,6 +59,7 @@
 Most self-hosted flight trackers require an RTL-SDR USB dongle and antenna just to start, and focus strictly on 2D ATC tables. **OverMyHouse (`OverMyHouse-Live`)** is built for your living room, wall/ceiling projector, or backyard phone:
 
 - **Zero hardware needed** — drop in your `HOME_LAT` & `HOME_LON` (plus any 3-letter airport code like `JFK`, `LHR`, `HND`, `BOM`, or `SYD` from 1,150+ built-in world airports) and go. Uses free public ADS-B feeds, or points directly at your own home RTL-SDR receiver (`LOCAL_ADSB_URL`).
+- **Ride behind the plane in 3D Tail View** — a chase camera with 3D fixed-wing and helicopter models over free 3D buildings and terrain, plus **Airspace Zones** on the Map showing US FAA Class B/C/D and special-use airspace.
 - **Planes + Storms + Satellites + Cosmos in one place** — track what just flew over your roof, see incoming global rain cells, look up who owns that private jet, catch tonight's visible **ISS / Tiangong / Hubble** passes, and spot bright planets, constellations, and meteor showers.
 - **Airport pickup co-pilot** — watch a friend's flight (`EK201`, `AA1234`, tail number, or ICAO hex) and get a live **"Leave by HH:MM"** countdown combining flight ETA, real-time traffic drive time, and domestic/international baggage buffer.
 - **Global & metric-friendly** — works anywhere on Earth with one-setting airport lookup, auto-switching Global RainViewer / US NEXRAD weather radar, live **Imperial / Metric** unit switching, and automatic local timezone formatting.
@@ -68,7 +87,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:1.5.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:2.0.0
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -87,13 +106,15 @@ HOME_LAT=40.7128 HOME_LON=-74.0060 HOME_AIRPORT_CODE=JFK \
 
 | Category | What's Built In |
 | :--- | :--- |
-| **3 Live Views** | **Map** (dark OSM + range rings + full selected flight path + runway flow), **Ceiling View** (projector-ready zenith view with room rotation), **3D Yard** (true perspective HUD + phone Compass/AR) |
+| **3 Live Views** | **Map** (dark OSM + range rings + full selected flight path + runway flow), **Ceiling View** (projector-ready zenith view with room rotation), **3D Yard** (true perspective HUD + phone Compass/AR), plus a responsive **mobile layout** |
 | **Live Weather** | Toggleable **Global RainViewer** & **US NWS NEXRAD** storm/rain radar overlay (`W`, 5-min auto-refresh, live provider switch) + automatic nearby **METAR** weather badges & wind-based runway flow |
 | **Sky Observatory** | Pure-JS real-time **Sun**, **Moon** (+ phase illumination), **5 bright planets** (Mercury–Saturn), **10 constellations** & spectral stars, **10 annual meteor showers**, **live ISS / Tiangong / Hubble passes** with orbital sky arcs & Earth-shadow visibility, dynamic twilight tinting, and clickable **Sky Tonight** briefing (`S`) |
 | **Global Setup & Units** | Built-in **1,150+ world airport catalog** (just set `HOME_AIRPORT_CODE=LHR` or leave blank for pure overhead sky mode) + live **Imperial / Metric** toggle (`ft/mi/kt/°F` ↔ `m/km/km/h/°C`) |
 | **Traffic Filters** | Live filter chips (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`) synced across all 3 views; watched, selected, and emergency (`7700`/`7600`/`7500`) aircraft always stay visible |
 | **Owner & Route Intel** | Automatic background registered-owner lookup for private jets (`PVT`), helicopters, GA, military (`MIL`), and overhead passes (30-day cache + trustee detection), plus origin→destination routes & plain-English airline/aircraft names |
 | **Pickup & History** | Server-synced **Watched Flights** with live **"Leave by"** countdowns (TomTom, Home Assistant, or free OSRM drive times) + rolling 30-min **Recently Overhead (`O`)** pass log |
+| **Tail View** | Chase-camera **Tail View** behind a selected aircraft (flight details → **Tail View**, or `?tail=1` (add `?tail=0` to hide it for one page load)): original procedural 3D models for fixed-wing aircraft **and helicopters** (animated main + tail rotors), green telemetry HUD (callsign, type, altitude, speed, heading, vertical speed, data age), destination pointer & minimap, day/twilight/night sky, 3D buildings and terrain. Refresh picker **2s** (Fast) / **4s** (Balanced) / **10s** (Gentle), remembered in browser `localStorage`. Uses only free, keyless sources: **MapLibre GL JS** (vendored, BSD-3), **OpenFreeMap** vector tiles, and **AWS Open Data Terrarium** elevation tiles. On by default; opt out with `TAIL_VIEW_ENABLED=0`. |
+| **Airspace Zones** | **Airspace** overlay on the Map: FAA **Class B/C/D**, restricted / prohibited / warning / alert / MOA areas, and long-term national defense **TFR** areas, with plain-English popups (altitude band, hours, agency, rules). Data comes from the free, keyless **FAA ArcGIS** services, fetched and cached **server-side only** (the browser only calls our own `/api/airspace`). US coverage only: outside the US the panel shows a clear "No airspace data for this area (FAA data covers the US only)" state. Informational only, not for navigation. On by default; opt out with `AIRSPACE_ENABLED=0`. |
 | **Kiosk & PWA** | Installable PWA, Screen Wake Lock, ±3 px OLED anti-burn-in shift, `?flip=x/y/xy` projector mirroring, and `READ_ONLY=1` lock mode |
 
 ---
@@ -122,6 +143,8 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `LOCAL_ADSB_ONLY` | `0` | Set to `1` with `LOCAL_ADSB_URL` to disable fallback to public feeds (100% local ADS-B reception). |
 | `UNITS` | `imperial` | Default display units: `imperial` (`ft`, `mi`, `kt`, `°F`) or `metric` (`m`, `km`, `km/h`, `°C`). Also toggleable live in **Controls**. |
 | `RADAR_PROVIDER` | `auto` | Weather radar tiles: `auto` (US NWS NEXRAD inside US coverage, Global **RainViewer** worldwide), `rainviewer`, or `nexrad`. Also switchable live in **Controls**. |
+| `TAIL_VIEW_ENABLED` | on | **Tail View** is on by default (self-hosted and public demo). Set `TAIL_VIEW_ENABLED=0` to turn it off. In `DEMO_MODE=1`, Tail View stays on but is **locked to a 10 s refresh**: the 2s/4s choices are disabled with a "Demo locked to 10s" hint, stored 2s/4s choices are ignored, and the Tail View fast-poll lease endpoint (`/api/tail-lease`) always returns `403`. |
+| `AIRSPACE_ENABLED` | on | **Airspace Zones** is on by default (self-hosted and public demo). Set `AIRSPACE_ENABLED=0` to turn it off (`/api/airspace` then returns `404` and the layer scripts are not downloaded). In `DEMO_MODE=1`, `/api/airspace` only serves a fixed window of about ±3° around the demo location, so visitors cannot make the server fetch FAA data for arbitrary areas. |
 | `READ_ONLY` | `0` | Set to `1` to block all `POST`/`DELETE` mutations and hide edit controls (ideal for shared/public kiosks). |
 | `DEMO_MODE` | `0` | Set to `1` (alongside `READ_ONLY=1`) on public demo instances to show the accessible welcome `<dialog>`, persistent `Demo · NYC · read-only` corner pill, and `"Disabled in demo"` hints. Off by default for self-hosters. |
 | `PUBLIC_BASE_URL` | — | Optional public origin (e.g. `https://example.com`) used for `og:url`, `og:image`, and same-origin checks. **Behind an HTTPS proxy, set `PUBLIC_BASE_URL`, otherwise `og:url`/`og:image` use `http://`.** Ignores request headers when set. |
@@ -140,11 +163,11 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `1` / `2` / `3` | Switch view: **Ceiling View** / **3D Yard** / **Map** |
 | `W` | Toggle live **weather radar** (RainViewer / NWS NEXRAD, Map view) |
 | `S` | Toggle **Sky Tonight** observatory briefing (Ceiling View / 3D Yard) |
-| `H` | Collapse or expand **Controls** |
+| `H` | Collapse or expand **Controls** (or toggle the green telemetry HUD inside **Tail View**) |
 | `O` | Toggle **Recently Overhead** pass log |
 | `F` | Toggle **Full screen** (with Wake Lock) |
 | `R` | Reset **3D Yard** camera / re-fit **Map** radius |
-| `Esc` | Clear selected flight path or close modal |
+| `Esc` | Clear selected flight path or close modal / **Tail View** |
 
 </details>
 
@@ -163,6 +186,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `skytime` | `?skytime=2026-12-14T03:00:00Z` | Preview the Sky Observatory at any UTC timestamp. |
 | `follow` | `?follow=0` | Disables automatic map zoom-out for distant watched flights. |
 | `compass` | `?compass=1` | Forces the 3D Yard Compass chip to show on desktop browsers for testing. |
+| `tail` | `?tail=0` / `?tail=1` | Hides Tail View for one page load (`0`), or enables it on a self-hosted instance where `TAIL_VIEW_ENABLED=0` (`1`; ignored in `DEMO_MODE=1`). |
 
 </details>
 
@@ -204,6 +228,50 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 - **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
 - **Respect community aviation feeds & ODbL attribution:** OverMyHouse queries free community-run services (`adsb.lol` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/), `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It uses a gentle 10 s shared poll across all open tabs (with 30 fps client dead-reckoning), backs off on HTTP 429, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). If you run 24/7, set `ADSB_LOL_API_KEY` (free feeder/ad-hoc key) or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
 
+
+## 🌍 Free Data Sources & Good-Citizen Etiquette
+
+OverMyHouse runs entirely on **free, keyless** data and map sources. No paid API keys are required.
+
+### Free sources, attribution & fair use
+
+| Source | Used for | Attribution / license | Fair use |
+| :--- | :--- | :--- | :--- |
+| [adsb.lol](https://adsb.lol) | Live aircraft positions (primary community feed) | ODbL 1.0 | One shared server-side poll (default 10 s) for all open tabs; backs off on HTTP 429; pauses when idle. A free feeder/ad-hoc key can be set with `ADSB_LOL_API_KEY`. |
+| [adsb.fi](https://adsb.fi) | Live aircraft positions (fallback feed) | Per adsb.fi terms; personal / non-commercial use | Only used when the primary feed fails; same shared poll and backoff. |
+| [adsbdb.com](https://www.adsbdb.com) | Routes and aircraft registry lookups | Free community API | Cached (routes 6 h, owners 30 days); 429 backs off 15 / 10 min. |
+| [hexdb.io](https://hexdb.io) | Aircraft registry fallback lookups | Free community API | Cached (owners 30 days); 429 backs off 10 min. |
+| [aviationweather.gov](https://aviationweather.gov) (NOAA/NWS) | Airport METAR weather | US Government public data | Cached ~10 min per station. |
+| FAA ArcGIS services | Airspace Zones (Class B/C/D, special use, long-term national defense TFR areas) | US Government public data | Fetched server-side only, snapped to 1° tiles, each tile refreshed at most once per day; demo requests bounded to the demo area. |
+| [OpenFreeMap](https://openfreemap.org) | Tail View vector map tiles | © OpenStreetMap contributors, OpenMapTiles | Loaded by the browser only while Tail View is open. |
+| AWS Open Data [Terrain Tiles (Terrarium / Mapzen)](https://registry.opendata.aws/terrain-tiles/) | Tail View 3D terrain elevation | Per dataset attribution (Mapzen / sources listed by AWS) | Loaded by the browser only while Tail View is open. |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) | Map tiles | © OpenStreetMap contributors, ODbL | Normal tile use with attribution shown on the map. |
+| [RainViewer](https://www.rainviewer.com) | Global weather radar | Per RainViewer terms | Cached ~5 min; only when the radar layer is on. |
+| Iowa Environmental Mesonet (IEM) NEXRAD | US weather radar | Free public data | Only when the radar layer is on, refreshed every 5 min. |
+| [CelesTrak](https://celestrak.org) | Satellite orbital elements (ISS, Tiangong, Hubble) | Free, cite CelesTrak | Cached 12 h. |
+| [OurAirports](https://ourairports.com) | World airport catalog (`world_airports.json`) | Public domain | Bundled; no live requests. |
+
+### Good-citizen behavior
+
+- **Idle pausing:** polling pauses when no browser is watching and when the tab is hidden, so an unattended display does not keep hitting community feeds.
+- **Caching:** slow-changing data is cached from 12 h to 30 days (satellite elements 12 h, routes 6 h, airspace tiles 24 h, aircraft owners 30 days), and caches persist to disk across restarts.
+- **429 backoff:** HTTP 429 and feed errors slow the shared poll and pause route/owner lookups for 10–15 minutes instead of retrying in a loop.
+- **Demo lock:** in `DEMO_MODE=1`, Tail View is locked to a 10 s refresh, `/api/tail-lease` returns 403, and demo airspace requests are bounded to the demo area, so visitors cannot make the public demo poll faster.
+- **Run your own receiver:** if you run OverMyHouse 24/7, point `LOCAL_ADSB_URL` at your own RTL-SDR receiver (readsb / tar1090 / ultrafeeder / piaware) and keep the default conservative poll interval rather than lowering it.
+
+### Country & airspace coverage
+
+| Region | Aircraft & weather | Airspace Zones |
+| :--- | :--- | :--- |
+| United States | ✅ Built in | ✅ Built in (FAA) |
+| United Kingdom (NATS) | ✅ Built in | 🗓️ Planned via setup-only `COUNTRY_CODE` |
+| Europe | ✅ Built in | 🗓️ Planned via setup-only `COUNTRY_CODE` |
+| Canada | ✅ Built in | 🗓️ Planned via setup-only `COUNTRY_CODE` |
+| Australia | ✅ Built in | 🗓️ Planned via setup-only `COUNTRY_CODE` |
+| Worldwide | ✅ Built in | 🗓️ Planned: global OpenAIP data via setup-only `COUNTRY_CODE` |
+
+Outside the US today, the Airspace panel shows a clear "No airspace data for this area (FAA data covers the US only)" message instead of an error.
+
 ---
 
 ## ⚠️ Disclaimer
@@ -215,6 +283,8 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 - **Data source credits & licenses:**
   - Aircraft positions & routes: [adsb.lol](https://www.adsb.lol) ([ODbL 1.0](https://opendatacommons.org/licenses/odbl/)), [adsb.fi](https://adsb.fi) (ODbL), [airplanes.live](https://airplanes.live), [adsbdb.com](https://www.adsbdb.com), [hexdb.io](https://hexdb.io)
   - Weather & radar: [aviationweather.gov](https://aviationweather.gov) (NOAA / NWS Public Domain), [RainViewer](https://www.rainviewer.com), [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu) (NWS NEXRAD)
+  - Tail View 3D map & terrain: [MapLibre GL JS](https://maplibre.org) (BSD-3-Clause), [OpenFreeMap](https://openfreemap.org) / [OpenMapTiles](https://www.openmaptiles.org) (© OpenStreetMap contributors, ODbL), [AWS Open Data Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen / Tilezen)
+  - Airspace zones: [FAA Aeronautical Information Services](https://www.faa.gov/air_traffic/flight_info/aeronav) ArcGIS services (US Government public data)
   - Airport & map data: [OurAirports](https://ourairports.com) (Public Domain), [OpenStreetMap](https://www.openstreetmap.org/copyright) (© contributors, ODbL), [CelesTrak](https://celestrak.org)
 
 ---
@@ -226,6 +296,7 @@ for f in static/*.js; do node --check "$f"; done
 for t in tests/*.test.js; do node "$t"; done
 python3 tests/routes.test.py
 python3 tests/server.test.py
+python3 tests/airspace.test.py
 ```
 
 ---
@@ -245,4 +316,4 @@ OverMyHouse is MIT-licensed, so you're free to use, fork, and build on it. If yo
 
 ## 📜 License & Credits
 
-Released under the **MIT License** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for bundled library licenses (Leaflet, IBM Plex Mono, Big Shoulders Display) and live data attributions. Interested in contributing? See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Released under the **MIT License** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for bundled library licenses (Leaflet, MapLibre GL JS, IBM Plex Mono, Big Shoulders Display) and live data attributions. Interested in contributing? See [`CONTRIBUTING.md`](CONTRIBUTING.md).

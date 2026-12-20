@@ -4,7 +4,7 @@ try:
     import fcntl as _fcntl
 except ImportError:
     _fcntl = None
-import dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib
+import airspace as airspace_lib, dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib
 from collections import deque
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -166,6 +166,23 @@ def default_poll_sec(env, local_adsb_url=""):
 
 POLL_BASE_SEC = default_poll_sec(os.environ, LOCAL_ADSB_URL)
 POLL_MAX_SEC = max(POLL_BASE_SEC, float(os.environ.get("POLL_MAX_SEC", "30")))
+
+
+def tail_poll_sec(env):
+    """Fast shared poll interval while a Tail View session is open (default 2 s, never below 1 s)."""
+    try:
+        raw = float((env.get("TAIL_POLL_SEC") or "").strip() or "2.0")
+    except ValueError:
+        raw = 2.0
+    if not math.isfinite(raw):
+        raw = 2.0
+    return max(1.0, raw)
+
+
+TAIL_POLL_SEC = tail_poll_sec(os.environ)
+TAIL_LEASE_TTL_SEC = 20.0     # a lease lapses this long after its last heartbeat
+TAIL_LEASE_MAX = 64           # bounded number of concurrent Tail View leases
+TAIL_LEASE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 FETCH_RADIUS_MI = float(os.environ.get("FETCH_RADIUS_MI", "70"))
 DEFAULT_RADIUS_MI = float(os.environ.get("DEFAULT_RADIUS_MI", "25"))
 OVERHEAD_RADIUS_MI = float(os.environ.get("OVERHEAD_RADIUS_MI", "3.5"))
@@ -208,9 +225,47 @@ def parse_public_base_url(raw):
     return f"{u.scheme.lower()}://{host}" if host else ""
 
 
+def _env_flag_default_on(name):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
 READ_ONLY = os.environ.get("READ_ONLY", "0").strip().lower() in ("1", "true", "yes")
 DEMO_MODE = os.environ.get("DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
+# Tail View and Airspace Zones are graduated ON by default (including in DEMO_MODE, where Tail View is locked to 10s
+# and /api/tail-lease stays hard-blocked). Keep backwards-compatible opt-out via TAIL_VIEW_ENABLED=0 / AIRSPACE_ENABLED=0.
+TAIL_VIEW_ENABLED = _env_flag_default_on("TAIL_VIEW_ENABLED")
+AIRSPACE_ENABLED = _env_flag_default_on("AIRSPACE_ENABLED")
+DEMO_AIRSPACE_RADIUS_DEG = 3.0
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes")
+
+
+def tail_view_enabled():
+    """Return True when Tail View is enabled (ON by default; opt out with TAIL_VIEW_ENABLED=0)."""
+    return bool(TAIL_VIEW_ENABLED)
+
+
+def airspace_enabled():
+    """Return True when Airspace Zones is enabled (ON by default; opt out with AIRSPACE_ENABLED=0)."""
+    return bool(AIRSPACE_ENABLED)
+
+
+def clip_demo_airspace_bbox(bbox):
+    """In DEMO_MODE, bound /api/airspace requests to a fixed window around HOME_LAT/HOME_LON to prevent
+    per-visitor upstream FAA cache-busting DoS. Returns clipped (w, s, e, n) or None when outside demo area."""
+    w, s, e, n = bbox
+    dw = max(-180.0, HOME_LON - DEMO_AIRSPACE_RADIUS_DEG)
+    de = min(180.0, HOME_LON + DEMO_AIRSPACE_RADIUS_DEG)
+    ds = max(-90.0, HOME_LAT - DEMO_AIRSPACE_RADIUS_DEG)
+    dn = min(90.0, HOME_LAT + DEMO_AIRSPACE_RADIUS_DEG)
+    if e <= dw or w >= de or n <= ds or s >= dn:
+        return None
+    cw, cs, ce, cn = max(w, dw), max(s, ds), min(e, de), min(n, dn)
+    if ce <= cw or cn <= cs:
+        return None
+    return (cw, cs, ce, cn)
 _RAW_PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip()
 PUBLIC_BASE_URL = parse_public_base_url(_RAW_PUBLIC_BASE_URL)
 DEMO_ACK_VERSION = "2026-12-14"
@@ -247,7 +302,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.5.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/2.0.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -397,6 +452,8 @@ sticky = 0
 poll_now = POLL_BASE_SEC   # current shared poll interval; backs off to 5-10 s on 429 or errors
 ok_streak = 0
 limited_flag = False
+feed_rate_limited = False  # sticky: a 429 backoff is active; cleared once healthy polls recover the interval
+tail_leases = {}     # Tail View lease id -> (expiry time, requested interval s); empty = normal POLL_BASE_SEC
 
 
 if _RAW_PUBLIC_BASE_URL and not PUBLIC_BASE_URL:
@@ -1237,13 +1294,111 @@ def recent_overhead_public(ac, watched_hexes, now):
     return out
 
 
+def _lease_expiry(entry):
+    return entry[0] if isinstance(entry, tuple) else entry
+
+
+def _lease_interval(entry):
+    return entry[1] if isinstance(entry, tuple) else TAIL_POLL_SEC
+
+
+def _prune_tail_leases(now):
+    """Drop expired leases. Caller holds lock."""
+    for k in [k for k, e in tail_leases.items() if _lease_expiry(e) <= now]:
+        del tail_leases[k]
+
+
+def tail_lease_count(now=None):
+    """Number of unexpired Tail View leases (expired ones are dropped). Always 0 in DEMO_MODE."""
+    if DEMO_MODE:
+        return 0
+    now = time.time() if now is None else now
+    with lock:
+        _prune_tail_leases(now)
+        return len(tail_leases)
+
+
+def clamp_tail_interval(value):
+    """Clamp a requested Tail View refresh interval to [TAIL_POLL_SEC, POLL_BASE_SEC] (normally 2..10 s).
+    Missing, non-numeric, boolean or non-finite values fall back to TAIL_POLL_SEC."""
+    lo = float(TAIL_POLL_SEC)
+    hi = max(lo, float(POLL_BASE_SEC))
+    if value is None or isinstance(value, bool):
+        return lo
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return lo
+    elif not isinstance(value, (int, float)):
+        return lo
+    n = float(value)
+    if not math.isfinite(n):
+        return lo
+    return min(hi, max(lo, n))
+
+
+def tail_active_interval(now=None):
+    """Fastest (minimum) requested interval across unexpired Tail View leases, or None when none is active."""
+    if DEMO_MODE:
+        return None
+    now = time.time() if now is None else now
+    with lock:
+        _prune_tail_leases(now)
+        if not tail_leases:
+            return None
+        return min(clamp_tail_interval(_lease_interval(e)) for e in tail_leases.values())
+
+
+def effective_poll_sec():
+    """Live shared poll interval: POLL_BASE_SEC normally, min(POLL_BASE_SEC, fastest active Tail View
+    lease interval) while at least one Tail View lease is active. While backing off after a 429 or feed
+    errors (poll_now > POLL_BASE_SEC) the backed-off poll_now wins, so a lease never overrides the backoff."""
+    iv = tail_active_interval()
+    with lock:
+        if poll_now > POLL_BASE_SEC or iv is None:
+            return poll_now
+        return min(POLL_BASE_SEC, iv)
+
+
+def tail_lease_update(lease_id, release=False, now=None, interval_s=None):
+    """Acquire/refresh (or release) a Tail View poll lease with an optional refresh interval.
+    Returns (ok, active_count, woke). woke is True when this call made the active Tail View interval
+    faster (first lease, or a faster request than the current fastest) while not backing off."""
+    if DEMO_MODE or not isinstance(lease_id, str) or not TAIL_LEASE_ID_RE.fullmatch(lease_id):
+        return False, tail_lease_count(now), False
+    now = time.time() if now is None else now
+    interval = clamp_tail_interval(interval_s)
+    woke = False
+    with lock:
+        _prune_tail_leases(now)
+        before_n = len(tail_leases)
+        before_iv = min((clamp_tail_interval(_lease_interval(e)) for e in tail_leases.values()), default=None)
+        if release:
+            tail_leases.pop(lease_id, None)
+        else:
+            if lease_id not in tail_leases and len(tail_leases) >= TAIL_LEASE_MAX:
+                return False, before_n, False
+            tail_leases[lease_id] = (now + TAIL_LEASE_TTL_SEC, interval)
+        after_n = len(tail_leases)
+        after_iv = min((clamp_tail_interval(_lease_interval(e)) for e in tail_leases.values()), default=None)
+        faster = after_iv is not None and (before_iv is None or after_iv < before_iv)
+        if faster and poll_now <= POLL_BASE_SEC:
+            woke = True
+    if woke:
+        poll_event.set()
+    elif before_n != after_n or before_iv != after_iv:
+        notify_state()
+    return True, after_n, woke
+
+
 def refresh(force=False):
     """Poll the feeds if the cache is older than the current poll interval. Network I/O runs outside lock."""
-    global poll_now, ok_streak, limited_flag, force_refresh
+    global poll_now, ok_streak, limited_flag, force_refresh, feed_rate_limited
     with fetch_lock:
         now = time.time()
         with lock:
-            if not force and not force_refresh and now - cache["t"] < poll_now:
+            if not force and not force_refresh and now - cache["t"] < effective_poll_sec():
                 return
             force_refresh = False
         limited_flag = False
@@ -1286,6 +1441,7 @@ def refresh(force=False):
                 cache.update(source=src, ok=True, aircraft=ac, error=None)
                 if limited_flag:
                     ok_streak = 0
+                    feed_rate_limited = True
                     new = min(POLL_MAX_SEC, max(5.0, poll_now * 1.5))
                     if new != poll_now:
                         log(f"rate limited by a feed (429): slowing shared poll {poll_now:.1f}s -> {new:.1f}s")
@@ -1296,9 +1452,15 @@ def refresh(force=False):
                         new = max(POLL_BASE_SEC, poll_now - 1.0)
                         log(f"feeds healthy: speeding shared poll {poll_now:.1f}s -> {new:.1f}s")
                         poll_now, ok_streak = new, 0
+                        if poll_now <= POLL_BASE_SEC:
+                            feed_rate_limited = False
+                if poll_now <= POLL_BASE_SEC:
+                    feed_rate_limited = False
             else:
                 cache.update(ok=False, error=err_str, aircraft=ac)
                 ok_streak = 0
+                if limited_flag:
+                    feed_rate_limited = True
                 new = min(POLL_MAX_SEC, max(5.0, poll_now * 1.5))
                 if new != poll_now:
                     log(f"feeds failing ({err_str}): slowing shared poll {poll_now:.1f}s -> {new:.1f}s")
@@ -1323,7 +1485,7 @@ def poll_loop():
         poll_event.clear()
         if time.time() - last_activity > 45 and sse_clients <= 0 and not force_refresh:
             continue
-        if force_refresh or time.time() - cache["t"] >= poll_now:
+        if force_refresh or time.time() - cache["t"] >= effective_poll_sec():
             refresh()
 
 
@@ -1436,8 +1598,46 @@ def remember_route(cs, data):
 def _strip_route(rt):
     if not rt:
         return None
-    return {k: rt[k] for k in ("short", "long", "from", "to", "from_city", "to_city",
-                               "from_name", "to_name", "via", "uncertain", "source") if k in rt}
+    out = {k: rt[k] for k in ("short", "long", "from", "to", "from_city", "to_city",
+                              "from_name", "to_name", "via", "uncertain", "source") if k in rt}
+    # Destination airport coordinates (from the route data, else the bundled OurAirports catalog) so the
+    # flight detail can show the distance from the aircraft to its destination.
+    apts = rt.get("airports") or []
+    dest = apts[-1] if apts and isinstance(apts[-1], dict) else None
+    lat = lon = None
+    if dest is not None:
+        lat, lon = dest.get("lat"), dest.get("lon")
+    if not (_finite_coord(lat, 90) and _finite_coord(lon, 180)):
+        apt = lookup_world_airport(str(rt.get("to") or ""))
+        lat, lon = (apt.get("lat"), apt.get("lon")) if apt else (None, None)
+    if _finite_coord(lat, 90) and _finite_coord(lon, 180):
+        out["to_lat"], out["to_lon"] = round(float(lat), 5), round(float(lon), 5)
+    # Multi-leg (A→B→C) and round-trip (A→B→A) routes: expose the ordered stops (code + coordinates)
+    # so the client can work out which leg is being flown and point "To <DEST>" at that leg's end.
+    if len(apts) >= 3:
+        stops = []
+        for apt in apts:
+            if not isinstance(apt, dict):
+                continue
+            slat, slon = apt.get("lat"), apt.get("lon")
+            if not (_finite_coord(slat, 90) and _finite_coord(slon, 180)):
+                w = lookup_world_airport(str(apt.get("code") or ""))
+                slat, slon = (w.get("lat"), w.get("lon")) if w else (None, None)
+            if _finite_coord(slat, 90) and _finite_coord(slon, 180):
+                stops.append({"code": str(apt.get("code") or "")[:8], "lat": round(float(slat), 5),
+                              "lon": round(float(slon), 5), "city": str(apt.get("city") or "")[:60],
+                              "name": str(apt.get("name") or "")[:80]})
+        if len(stops) == len(apts) and len(stops) >= 3:
+            out["stops"] = stops
+    if out.get("uncertain"):
+        # Off-corridor / implausible standing route (e.g. PHL->MCO shown over Texas): never expose the
+        # stale city pair. Clients only learn that the live route is unavailable.
+        return {"uncertain": True, "source": out.get("source", "")}
+    return out
+
+
+def _finite_coord(v, limit):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= limit
 
 
 def resolve_route_full(callsign, reg, lat, lon):
@@ -1469,7 +1669,7 @@ def build_track(hx):
     trail = [[round(p[0], 4), round(p[1], 4), p[3] if p[3] is not None else default_alt, round(p[2], 1)] for p in dq]
     rt_full = resolve_route_full(a.get("callsign") or "", a.get("reg") or "", a["lat"], a["lon"]) if a else None
     route_pts = []
-    if rt_full and rt_full.get("airports"):
+    if rt_full and rt_full.get("airports") and not rt_full.get("uncertain"):
         for apt in rt_full["airports"]:
             if apt.get("lat") is not None and apt.get("lon") is not None:
                 route_pts.append({
@@ -1968,8 +2168,10 @@ def build_meta():
     return {
         "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
         "hub": HUB,
-        "read_only": READ_ONLY,
+        "read_only": bool(READ_ONLY or DEMO_MODE),
         "demo_mode": DEMO_MODE,
+        "tail_view_enabled": tail_view_enabled(),
+        "airspace_enabled": airspace_enabled(),
         "units": UNITS,
         "radar_default": RADAR_DEFAULT,
         "airports": {k: {"lat": v[0], "lon": v[1], "name": v[2]} for k, v in AIRPORTS.items()},
@@ -2001,7 +2203,7 @@ def build_state(compact=False):
     maybe_refresh_wx()
     settings = load_settings()
     pref = settings["toll_pref"]
-    if cache["t"] == 0.0 or time.time() - cache["t"] >= poll_now:
+    if cache["t"] == 0.0 or time.time() - cache["t"] >= effective_poll_sec():
         poll_event.set()
     if cache["t"] == 0.0:
         poll_done.wait(timeout=2.5)
@@ -2067,14 +2269,17 @@ def build_state(compact=False):
             out.append(item_out)
         state = {
             "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
-            "hub": HUB, "read_only": READ_ONLY, "demo_mode": DEMO_MODE, "units": UNITS,
+            "hub": HUB, "read_only": bool(READ_ONLY or DEMO_MODE), "demo_mode": DEMO_MODE, "units": UNITS,
             "settings": settings, "drive": drive_public(pref),
             "dfw_flow": dfw_flow_state,
             "default_radius_mi": DEFAULT_RADIUS_MI, "max_radius_mi": FETCH_RADIUS_MI,
             "overhead_radius_mi": OVERHEAD_RADIUS_MI,
             "source": cache["source"], "feed_ok": cache["ok"], "feed_error": cache["error"],
+            "feed_backoff": poll_now > POLL_BASE_SEC,
+            "feed_limited": bool(feed_rate_limited and poll_now > POLL_BASE_SEC),
+            "poll_base_s": POLL_BASE_SEC,
             "sdr": sdr_public(),
-            "age_s": round(now - cache["t"], 1) if cache["t"] > 0 else 0.0, "poll_s": poll_now, "now": now,
+            "age_s": round(now - cache["t"], 1) if cache["t"] > 0 else 0.0, "poll_s": effective_poll_sec(), "now": now,
             "aircraft": out, "watched": watched,
             "overhead": recent_overhead_public(ac, hexes, now),
         }
@@ -2200,11 +2405,31 @@ def render_index_html(raw_bytes, headers=None, conn_scheme="http"):
 
 
 # ---- HTTP -------------------------------------------------------------------
+CSP_BASE = ("default-src 'none'; script-src 'self'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data: https://tile.openstreetmap.org https://mesonet.agron.iastate.edu https://tilecache.rainviewer.com; connect-src 'self'; "
+            "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 CSP = ("default-src 'none'; script-src 'self'; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; "
-       "img-src 'self' data: https://tile.openstreetmap.org https://mesonet.agron.iastate.edu https://tilecache.rainviewer.com; connect-src 'self'; "
+       "img-src 'self' data: blob: https://tile.openstreetmap.org https://mesonet.agron.iastate.edu https://tilecache.rainviewer.com https://tiles.openfreemap.org https://s3.amazonaws.com/elevation-tiles-prod/; "
+       "connect-src 'self' https://tiles.openfreemap.org https://s3.amazonaws.com/elevation-tiles-prod/; "
+       "worker-src 'self' blob:; child-src 'self' blob:; "
        "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+
+
+def active_csp(cockpit_requested=False):
+    """Return the tightly scoped CSP for Tail View when enabled; fall back to CSP_BASE when opted out."""
+    if tail_view_enabled():
+        return CSP
+    if not DEMO_MODE and cockpit_requested:
+        return CSP
+    return CSP_BASE
+
+
+class PayloadTooLarge(Exception):
+    pass
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json",
          ".webmanifest": "application/manifest+json", ".woff2": "font/woff2",
@@ -2218,11 +2443,11 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, code, body, ctype, extra=None):
+    def send(self, code, body, ctype, extra=None, csp=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", csp or active_csp())
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "origin")
         self.send_header("Cache-Control", "no-store" if ctype == "application/json" else "no-cache")
@@ -2246,7 +2471,7 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "keep-alive")
             self.send_header("X-Accel-Buffering", "no")
-            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("Content-Security-Policy", active_csp())
             self.end_headers()
             self.close_connection = True
             seen_ver = -1
@@ -2286,7 +2511,7 @@ class H(BaseHTTPRequestHandler):
                 "overhead_count": ovr_n, "route_cache_size": rt_n, "route_queue_size": rq_n,
                 "owner_cache_size": ow_n, "owner_queue_size": oq_n,
                 "sse_clients": sse_clients, "dfw_flow": dfw_flow_state["flow"] if dfw_flow_state else None,
-                "hub": HUB["code"] if HUB else None, "read_only": READ_ONLY, "units": UNITS,
+                "hub": HUB["code"] if HUB else None, "read_only": bool(READ_ONLY or DEMO_MODE), "units": UNITS,
                 "radar_default": RADAR_DEFAULT,
                 "local_adsb": bool(LOCAL_ADSB_URL), "local_adsb_only": LOCAL_ADSB_ONLY,
                 "adsb_lol_key_set": bool(ADSB_LOL_API_KEY),
@@ -2299,6 +2524,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/satellites":
             last_activity = time.time()
             return self.js(200, satellites_lib.get_satellites(DATA_DIR, ua=UA))
+        if path == "/api/airspace":
+            return self.airspace(query)
         if path == "/api/radar":
             last_activity = time.time()
             return self.js(200, get_rainviewer_radar())
@@ -2321,20 +2548,61 @@ class H(BaseHTTPRequestHandler):
         if STATIC.resolve() not in f.parents or not f.is_file():
             return self.js(404, {"error": "not found"})
         raw = f.read_bytes()
+        csp = None
         if rel == "index.html":
             raw = render_index_html(raw, self.headers)
-        self.send(200, raw, TYPES.get(f.suffix, "application/octet-stream"))
+            qs_params = urllib.parse.parse_qs(query)
+            # ?tail=1 opts this page load into Tail View (and its scoped tile CSP) when TAIL_VIEW_ENABLED=0.
+            # ?tail=0 hides Tail View in the browser; the CSP stays as configured.
+            tail_req = "1" in qs_params.get("tail", [])
+            csp = active_csp(cockpit_requested=tail_req)
+        self.send(200, raw, TYPES.get(f.suffix, "application/octet-stream"), csp=csp)
+
+    def airspace(self, query):
+        """GET /api/airspace?bbox=w,s,e,n: FAA airspace zones (US only). 404 when opted out."""
+        global last_activity
+        if not airspace_enabled():
+            return self.js(404, {"error": "not found"})
+        last_activity = time.time()
+        raw = (urllib.parse.parse_qs(query).get("bbox") or [""])[0]
+        try:
+            bbox = airspace_lib.parse_bbox(raw)
+            if DEMO_MODE:
+                clipped = clip_demo_airspace_bbox(bbox)
+                if clipped is None:
+                    return self.js(200, airspace_lib.demo_out_of_bounds_payload(bbox))
+                bbox = clipped
+            return self.js(200, airspace_lib.get_airspace(bbox, DATA_DIR, ua=UA, log=log))
+        except airspace_lib.BadBBox as e:
+            return self.js(400, {"error": str(e)})
+        except Exception as e:  # never 500 to the map
+            log(f"airspace: unexpected error ({type(e).__name__})")
+            return self.js(200, airspace_lib.unavailable_payload())
 
     def deny(self, msg="forbidden"):
         """403 that also closes the connection, so an unread request body can't be parsed as the next request
         (tailscale serve / Traefik reuse upstream connections)."""
         self.send(403, json.dumps({"error": msg}).encode(), "application/json", {"Connection": "close"})
 
+    def reject_too_large(self):
+        self.close_connection = True
+        self.send(413, json.dumps({"error": "payload too large"}).encode(), "application/json", {"Connection": "close"})
+
     def body_json(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(min(n, 4096)) if n > 0 else b""
+        raw_cl = self.headers.get("Content-Length")
+        if raw_cl is not None and raw_cl.strip():
+            try:
+                n = int(raw_cl.strip())
+            except ValueError:
+                raise ValueError("bad content-length")
+            if n < 0:
+                raise ValueError("bad content-length")
+        else:
+            n = 0
         if n > 4096:
             self.close_connection = True   # rest of an oversized body is never read
+            raise PayloadTooLarge()
+        raw = self.rfile.read(n) if n > 0 else b""
         if self.headers.get("X-Requested-With") != "overhead":
             raise PermissionError
         return json.loads(raw or b"{}")
@@ -2361,14 +2629,44 @@ class H(BaseHTTPRequestHandler):
             return False
 
     def do_POST(self):
-        if READ_ONLY:
+        if READ_ONLY or DEMO_MODE:
             return self.deny("Disabled in demo" if DEMO_MODE else "read-only mode")
+        if self.path.split("?", 1)[0] == "/api/tail-lease":
+            # Tail View poll lease: {"id"|"client_id": "<client id>", "interval_s": 2|4|10, "release": true|false}.
+            # interval_s is optional (default TAIL_POLL_SEC). Hard-blocked (403) in DEMO_MODE.
+            if DEMO_MODE:
+                return self.deny("Disabled in demo")
+            if not self.same_origin():
+                return self.deny()
+            try:
+                d = self.body_json()
+            except PayloadTooLarge:
+                return self.reject_too_large()
+            except PermissionError:
+                return self.deny()
+            except Exception:
+                return self.js(400, {"error": "bad request"})
+            if not isinstance(d, dict):
+                return self.js(400, {"error": "bad request"})
+            lease_id = d.get("id") if d.get("id") is not None else d.get("client_id")
+            release = d.get("release") is True
+            interval = clamp_tail_interval(d.get("interval_s"))
+            ok, n, _woke = tail_lease_update(lease_id, release=release, interval_s=interval)
+            if not ok:
+                return self.js(400, {"error": "bad lease id"})
+            active_iv = tail_active_interval()
+            return self.js(200, {"ok": True, "active": n > 0, "ttl_s": TAIL_LEASE_TTL_SEC,
+                                 "interval_s": interval,
+                                 "active_interval_s": active_iv if active_iv is not None else POLL_BASE_SEC,
+                                 "poll_s": effective_poll_sec()})
         if self.path.split("?", 1)[0] == "/api/drive-config":
             if not self.same_origin():
                 return self.deny()
             try:
                 d = self.body_json()
                 cfg = normalize_drive_config(d, load_drive_config())
+            except PayloadTooLarge:
+                return self.reject_too_large()
             except PermissionError:
                 return self.deny()
             except ValueError as e:
@@ -2394,6 +2692,8 @@ class H(BaseHTTPRequestHandler):
                     if d["toll_pref"] not in ("tolls", "no_tolls"):
                         raise ValueError
                     cur["toll_pref"] = d["toll_pref"]
+            except PayloadTooLarge:
+                return self.reject_too_large()
             except PermissionError:
                 return self.js(403, {"error": "forbidden"})
             except Exception:
@@ -2407,6 +2707,8 @@ class H(BaseHTTPRequestHandler):
             return self.js(404, {"error": "not found"})
         try:
             d = self.body_json()
+        except PayloadTooLarge:
+            return self.reject_too_large()
         except PermissionError:
             return self.js(403, {"error": "forbidden"})
         except Exception:
@@ -2435,7 +2737,7 @@ class H(BaseHTTPRequestHandler):
         self.js(200, items)
 
     def do_DELETE(self):
-        if READ_ONLY:
+        if READ_ONLY or DEMO_MODE:
             return self.deny("Disabled in demo" if DEMO_MODE else "read-only mode")
         m = re.fullmatch(r"/api/watch/([0-9a-f]{8})", self.path.split("?", 1)[0])
         if not m:

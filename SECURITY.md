@@ -29,22 +29,22 @@ Verify both attestations with the [GitHub CLI (`gh`)](https://cli.github.com/):
 
 ```sh
 # 1. Verify SLSA build provenance (confirms the image was built from this repository)
-gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:1.5.0 \
+gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:2.0.0 \
   --owner jashsanghvi9
 
 # 2. Verify the attached SPDX SBOM attestation
-gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:1.5.0 \
+gh attestation verify oci://ghcr.io/jashsanghvi9/overmyhouse-live:2.0.0 \
   --owner jashsanghvi9 \
   --predicate-type https://spdx.dev/Document
 ```
 
-You can also inspect a pinned digest (`@sha256:...`) in place of `:1.5.0`.
+You can also inspect a pinned digest (`@sha256:...`) in place of `:2.0.0`.
 
 ---
 
 ## Security Architecture & Deployment Guidance
 
-- **Minimal runtime footprint:** Backend uses Python's standard library only (zero third-party `pip` dependencies); frontend is static HTML/CSS/JS with self-hosted fonts and vendored Leaflet (zero Node/npm build pipeline).
+- **Minimal runtime footprint:** Backend uses Python's standard library only (zero third-party `pip` dependencies); frontend is static HTML/CSS/JS with self-hosted fonts and vendored Leaflet & MapLibre GL JS (zero Node/npm build pipeline).
 - **Hardened container defaults:** Non-root user (`uid 1000`), read-only root filesystem (`read_only: true`), all Linux capabilities dropped (`cap_drop: [ALL]`), `no-new-privileges:true`, and a `100m` memory limit.
 - **Browser & API hardening:** Strict `Content-Security-Policy` (`default-src 'none'` with explicit allowlists), same-origin CSRF checks on `POST`/`DELETE` routes, and write-only credential storage (`data/drive_config.json`, mode `0600`) that never echoes stored API keys or tokens back to clients or logs.
 - **Deployment boundary:** OverMyHouse is designed for private self-hosting (LAN, Tailscale/VPN, or behind an authenticating reverse proxy such as Authelia, Authentik, or Cloudflare Access). For shared or unauthenticated wall/kiosk displays, set `READ_ONLY=1` to disable all mutating endpoints.

@@ -19,6 +19,11 @@ following open-source assets under their respective permissive licenses:
    Copyright (c) 2019 The Big Shoulders Project Authors
    https://github.com/xotypeco/big_shoulders
 
+4. MapLibre GL JS (static/vendor/maplibre-gl.js, static/vendor/maplibre-gl.css)
+   License: BSD 3-Clause License (full text & upstream notices in static/vendor/MAPLIBRE-LICENSE.txt)
+   Copyright (c) 2023, MapLibre contributors (includes mapbox-gl-js <= v1.13 BSD-3-Clause, glfx.js MIT, d3-color BSD-3-Clause)
+   https://maplibre.org
+
 Live Data Sources & Attributions
 --------------------------------
 When self-hosted, OverMyHouse fetches public aviation, weather, and map
@@ -26,6 +31,8 @@ data on behalf of your home instance. Please respect their usage guidelines and
 run this dashboard for personal/home use rather than high-traffic public sites:
 
 - Map tiles: OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright
+- Tail View 3D map & terrain tiles: OpenFreeMap / OpenMapTiles (© OpenStreetMap contributors, ODbL) — https://openfreemap.org; AWS Open Data Terrain Tiles (Terrarium / Mapzen) — https://registry.opendata.aws/terrain-tiles/
+- Airspace zones (US): FAA Aeronautical Information Services ArcGIS layers (US Government public data) — https://www.faa.gov/air_traffic/flight_info/aeronav
 - ADS-B aircraft positions: adsb.lol (Open Database License — ODbL 1.0, https://opendatacommons.org/licenses/odbl/), adsb.fi, airplanes.live (or your own local RTL-SDR receiver)
 - Flight routes & aircraft registrations: adsb.lol routeset, adsbdb.com, VRS standing data, hexdb.io
 - Airport & runway reference data: OurAirports (Public Domain) — https://ourairports.com

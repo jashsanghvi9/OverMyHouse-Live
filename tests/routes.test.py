@@ -96,5 +96,73 @@ class Routes(unittest.TestCase):
         self.assertEqual(r["source"], "vrs")
 
 
+
+class ActiveLegTests(unittest.TestCase):
+    """Multi-leg (A->B->C) and round-trip (A->B->A) active-leg resolution (mirrors SkyMath.activeLeg)."""
+
+    DFW = {"code": "DFW", "lat": 32.8968, "lon": -97.0380}
+    BMI = {"code": "BMI", "lat": 40.4771, "lon": -88.9159}
+    RT = [DFW, BMI, DFW]
+    A = {"code": "AAA", "lat": 33.0, "lon": -97.0}
+    B = {"code": "BBB", "lat": 36.0, "lon": -90.0}
+    C = {"code": "CCC", "lat": 40.0, "lon": -80.0}
+
+    def test_round_trip_outbound_climbing_north_from_dfw(self):
+        self.assertEqual(R.active_leg(self.RT, 33.45, -96.75, 20, 1800), 0)
+        self.assertTrue(R.is_round_trip(self.RT))
+
+    def test_round_trip_inbound_heading_south_toward_dfw(self):
+        self.assertEqual(R.active_leg(self.RT, 38.0, -92.0, 215, -300), 1)
+
+    def test_round_trip_missing_track_fallback(self):
+        self.assertEqual(R.active_leg(self.RT, 33.0, -97.0, None, 1500), 0, "near A climbing -> outbound")
+        self.assertEqual(R.active_leg(self.RT, 33.0, -97.0, None, -900), 1, "near A descending -> return")
+        self.assertEqual(R.active_leg(self.RT, 36.5, -91.0, None, -800), 1)
+        self.assertEqual(R.active_leg(self.RT, 36.5, -91.0, None, 800), 0)
+
+
+    def test_round_trip_near_turnaround_b_fallback_is_inverted(self):
+        near_b = (40.50, -88.92)  # ~1.6 mi from BMI
+        self.assertEqual(R.active_leg(self.RT, *near_b, None, 1500), 1, "near B, climbing out -> return B->A")
+        self.assertEqual(R.active_leg(self.RT, *near_b, None, -900), 0, "near B, descending in -> outbound A->B")
+        self.assertEqual(R.active_leg(self.RT, *near_b, 30, 1500), 1)
+        self.assertEqual(R.active_leg(self.RT, *near_b, 210, -900), 0)
+        self.assertEqual(R.active_leg(self.RT, 32.90, -97.04, None, 1500), 0, "near A climbing -> outbound")
+        self.assertEqual(R.active_leg(self.RT, 32.90, -97.04, None, -900), 1, "near A descending -> return")
+
+    def test_linear_multileg(self):
+        L = [self.A, self.B, self.C]
+        self.assertFalse(R.is_round_trip(L))
+        self.assertEqual(R.active_leg(L, 34.5, -93.5, 60, 0), 0)
+        self.assertEqual(R.active_leg(L, 38.0, -85.0, 65, 0), 1)
+
+    def test_two_stop_regression_and_bad_inputs(self):
+        self.assertEqual(R.active_leg([self.DFW, self.BMI], 36.0, -93.0, 200, 0), 0)
+        self.assertIsNone(R.active_leg(self.RT, None, None))
+        self.assertIsNone(R.active_leg([], 33.0, -97.0))
+        self.assertIsNone(R.active_leg(None, 33.0, -97.0))
+        self.assertIn(R.active_leg(self.RT, 35.0, -93.0, "bad", "bad"), (0, 1))
+        self.assertIsNone(R.active_leg(self.RT, float("nan"), -97.0))
+
+    def test_matches_javascript_implementation(self):
+        import json, shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        cases = [
+            (self.RT, 33.45, -96.75, 20, 1800), (self.RT, 38.0, -92.0, 215, -300),
+            (self.RT, 33.0, -97.0, None, 1500), (self.RT, 33.0, -97.0, None, -900),
+            ([self.A, self.B, self.C], 34.5, -93.5, 60, 0), ([self.A, self.B, self.C], 38.0, -85.0, 65, 0),
+            ([self.A, self.B, self.C], 41.0, -78.0, 60, 0), ([self.DFW, self.BMI], 36.0, -93.0, 30, 0),
+        ]
+        js_path = os.path.join(os.path.dirname(__file__), "..", "static", "skymath.js")
+        script = ("const S=require(process.argv[1]);const cs=JSON.parse(process.argv[2]);"
+                  "console.log(JSON.stringify(cs.map(c=>{const l=S.activeLeg(c[0],{lat:c[1],lon:c[2],track:c[3],vrate:c[4]});return l?l.index:null;})));")
+        out = subprocess.run([node, "-e", script, os.path.abspath(js_path), json.dumps(cases)],
+                             capture_output=True, text=True, check=True).stdout
+        js = json.loads(out)
+        py = [R.active_leg(c[0], c[1], c[2], c[3], c[4]) for c in cases]
+        self.assertEqual(py, js)
+
 if __name__ == "__main__":
     unittest.main()

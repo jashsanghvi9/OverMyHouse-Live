@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#03050a">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -71,6 +71,11 @@
 
     <div id="console-stack">
       <section id="controls" aria-label="Controls">
+        <p class="controls-legend" aria-label="Map color key">
+          <span class="leg-item"><span class="dot landing"></span><span class="leg-approach-copy">Approach</span></span>
+          <span class="leg-item"><span class="dot plain"></span>Other</span>
+          <span class="leg-item"><span class="dot watched"></span>Watched</span>
+        </p>
         <form id="watch-form" autocomplete="off">
           <label for="q">Watch a friend's flight <span class="demo-disabled-hint" hidden>Disabled in demo</span></label>
           <input id="q" name="q" placeholder="AA1234, N123AB or hex" maxlength="14" required spellcheck="false" autocapitalize="characters">

@@ -17,7 +17,8 @@ OverMyHouse is designed primarily for private self-hosting (LAN, VPN/Tailscale, 
 7. **No published host ports (`ports:` omitted) & explicit `PUBLIC_BASE_URL`** — expose the container exclusively through your reverse proxy or Cloudflare Tunnel over a dedicated Docker network, and set `PUBLIC_BASE_URL` (e.g. `https://overmyhouse.example.com`) so `og:url` / `og:image` never trust spoofable forwarded headers (`TRUST_PROXY` stays `0`).
 8. **Dedicated isolated Docker network** — do **not** attach the demo container to networks shared with Home Assistant, Authentik, databases, or private apps.
 9. **Cap concurrent streams (`SSE_MAX_CLIENTS`)** — limits open `/api/events` connections per container (OverMyHouse already shares one background ADS-B poller across all viewers, so traffic spikes do not multiply upstream API calls).
-10. **Neutral fixed coordinates** — always use a public landmark/city (e.g., NYC / JFK), **never** your home address. Never mount API keys, drive-time configs, or visitor geolocation.
+10. **Tail View and Airspace Zones in the demo** — both are on by default in `DEMO_MODE=1`. Tail View is **locked to a 10 s refresh** (2s/4s disabled, "Demo locked to 10s" hint; stored choices are ignored) and `POST`/`DELETE /api/tail-lease` always return `403`, so visitors cannot speed up upstream ADS-B polling. Airspace Zones uses server-cached FAA data, and `/api/airspace` only serves a fixed window of about ±3° around `HOME_LAT`/`HOME_LON` in demo mode. Set `TAIL_VIEW_ENABLED=0` or `AIRSPACE_ENABLED=0` to hide either feature. `DEMO_MODE=1` blocks every write endpoint even if `READ_ONLY` is left unset.
+11. **Neutral fixed coordinates** — always use a public landmark/city (e.g., NYC / JFK), **never** your home address. Never mount API keys, drive-time configs, or visitor geolocation.
 
 ---
 
@@ -28,7 +29,7 @@ Save as `docker-compose.demo.yml` (contains no secrets — attach only your reve
 ```yaml
 services:
   overmyhouse-demo:
-    image: ghcr.io/jashsanghvi9/overmyhouse-live:1.5.0
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:2.0.0
     container_name: overmyhouse-demo
     restart: unless-stopped
     user: "1000:1000"
@@ -42,7 +43,7 @@ services:
     pids_limit: 64
     tmpfs:
       - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
-      - /data:size=16m,uid=1000,gid=1000,mode=0700,noexec,nosuid,nodev
+      - /data:size=32m,uid=1000,gid=1000,mode=0700,noexec,nosuid,nodev
     environment:
       # Neutral public demo location (NYC / JFK) — never use your home coordinates
       HOME_LAT: "40.7128"

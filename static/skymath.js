@@ -228,10 +228,166 @@
     return { inner, outer: { meters: rMi * MI_TO_M, label: `${rMi} mi` } };
   }
 
+  // ── Multi-leg / round-trip routes: which leg is the aircraft flying now? ──────────────
+  // Route points are the ordered airports [{ code, lat, lon, ... }] from /api/track route_pts
+  // (or route.stops on /api/state). Aircraft: { lat, lon, track, vrate }.
+  const R_MI = 3958.7613;
+  const fin = (v) => (v == null || v === '' || typeof v === 'boolean' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+  function llOk(p) {
+    if (!p || typeof p !== 'object') return false;
+    const la = fin(p.lat), lo = fin(p.lon);
+    return la != null && lo != null && Math.abs(la) <= 90 && Math.abs(lo) <= 180;
+  }
+  const codeUp = (p) => String((p && p.code) || '').trim().toUpperCase();
+
+  function distMi(la1, lo1, la2, lo2) {
+    const p1 = la1 * D2R, p2 = la2 * D2R, dp = p2 - p1, dl = (lo2 - lo1) * D2R;
+    const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    return 2 * R_MI * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function bearingDeg(la1, lo1, la2, lo2) {
+    const p1 = la1 * D2R, p2 = la2 * D2R, dl = (lo2 - lo1) * D2R;
+    const y = Math.sin(dl) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return ((Math.atan2(y, x) / D2R) + 360) % 360;
+  }
+  const angDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+
+  /** Cross-track (mi, absolute) and along-track fraction of point P on segment A→B. */
+  function segMetrics(P, A, B) {
+    const dAB = distMi(A.lat, A.lon, B.lat, B.lon);
+    const d13 = distMi(A.lat, A.lon, P.lat, P.lon) / R_MI;
+    const dth = (bearingDeg(A.lat, A.lon, P.lat, P.lon) - bearingDeg(A.lat, A.lon, B.lat, B.lon)) * D2R;
+    const xt = Math.asin(Math.max(-1, Math.min(1, Math.sin(d13) * Math.sin(dth)))) * R_MI;
+    const at = Math.atan2(Math.sin(d13) * Math.cos(dth), Math.cos(d13)) * R_MI;
+    return { xt: Math.abs(xt), frac: dAB > 0.5 ? at / dAB : 0, len: dAB };
+  }
+
+  /** True for A→B→A (exactly three stops, first and last the same airport). */
+  function isRoundTrip(pts) {
+    return Array.isArray(pts) && pts.length === 3 && !!codeUp(pts[0]) && codeUp(pts[0]) === codeUp(pts[2]);
+  }
+
+  function validRoutePts(rpts) {
+    if (!Array.isArray(rpts)) return [];
+    const out = rpts.filter(llOk).map((p) => ({ ...p, lat: Number(p.lat), lon: Number(p.lon) }));
+    return out.length >= 2 ? out : [];
+  }
+
+    const VS_FPM = 250;
+
+  /**
+   * Active leg index i (leg pts[i] → pts[i+1]) for an aircraft on a route.
+   * - 2 stops: always 0.
+   * - Round trip A→B→A: heading alignment (track toward B = outbound leg 0, toward A = return
+   *   leg 1). Near A both bearings are unstable, so climb = outbound, descent = return. With no
+   *   heading at all: climb/descent first, then the segment the aircraft is aligned along.
+   * - Linear multi-leg A→B→C…: segment with the smallest cross-track distance (penalised when the
+   *   aircraft is before/after the segment ends), heading alignment as a tie-breaker.
+   * Returns null when the route or position is unusable.
+   */
+  function activeLeg(rpts, ac) {
+    const pts = validRoutePts(rpts);
+    if (!pts.length || !llOk(ac)) return null;
+    const P = { lat: Number(ac.lat), lon: Number(ac.lon) };
+    const n = pts.length - 1;
+    const trk = fin(ac.track);
+    const vs = fin(ac.vrate);
+    const mk = (i, roundTrip) => ({ index: i, from: pts[i], to: pts[i + 1], roundTrip, pts });
+    if (n === 1) return mk(0, false);
+
+    if (isRoundTrip(pts)) {
+      const A = pts[0], B = pts[1];
+      const dA = distMi(P.lat, P.lon, A.lat, A.lon);
+      const dB = distMi(P.lat, P.lon, B.lat, B.lon);
+      if (dB <= 3) {
+        // Near the turnaround B: descending into B is still outbound (A→B); climbing out of B is the return (B→A).
+        if (vs != null && vs <= -VS_FPM) return mk(0, true);
+        if (vs != null && vs >= VS_FPM) return mk(1, true);
+      } else if (trk == null || dA <= 3) {
+        // Near A (or no heading): climbing out of A is outbound; descending into A is the return.
+        if (vs != null && vs >= VS_FPM) return mk(0, true);
+        if (vs != null && vs <= -VS_FPM) return mk(1, true);
+      }
+      if (trk != null && dA > 3 && dB > 3) {
+        const toB = angDiff(trk, bearingDeg(P.lat, P.lon, B.lat, B.lon));
+        const toA = angDiff(trk, bearingDeg(P.lat, P.lon, A.lat, A.lon));
+        if (toB + 10 < toA) return mk(0, true);
+        if (toA + 10 < toB) return mk(1, true);
+      }
+      if (trk != null) {
+        // Very close to A or B, or heading ambiguous: compare heading with each leg's direction.
+        const h0 = angDiff(trk, bearingDeg(A.lat, A.lon, B.lat, B.lon));
+        const h1 = angDiff(trk, bearingDeg(B.lat, B.lon, A.lat, A.lon));
+        if (h0 !== h1) return mk(h0 < h1 ? 0 : 1, true);
+      }
+      // No heading, level: whichever side of B along the corridor is ambiguous; prefer the leg
+      // whose destination is ahead only if clearly nearer B than A is unknown -> default outbound.
+      return mk(0, true);
+    }
+
+    let best = 0, bestScore = Infinity;
+    for (let i = 0; i < n; i++) {
+      const m = segMetrics(P, pts[i], pts[i + 1]);
+      let score = m.xt;
+      if (m.frac < 0) score += -m.frac * m.len;
+      if (m.frac > 1) score += (m.frac - 1) * m.len;
+      if (trk != null) score += angDiff(trk, bearingDeg(pts[i].lat, pts[i].lon, pts[i + 1].lat, pts[i + 1].lon)) * 0.5;
+      if (score < bestScore - 1e-9) { bestScore = score; best = i; }
+    }
+    return mk(best, false);
+  }
+
+  /**
+   * Geometry plan for the "Full path" overlay (pure; app.js turns it into Leaflet layers).
+   * lines: [{ kind: 'flown' | 'remaining' | 'route', a: [lat, lon], b: [lat, lon] }]
+   * markers: [{ code, lat, lon, dest }] with duplicate airports (round-trip ends) merged.
+   */
+  function fullPathPlan(rpts, curPos, ac) {
+    const pts = validRoutePts(rpts);
+    if (!pts.length) return { lines: [], markers: [], leg: null };
+    const ll = (p) => [p.lat, p.lon];
+    const hasPos = Array.isArray(curPos) && fin(curPos[0]) != null && fin(curPos[1]) != null;
+    const P = hasPos ? [Number(curPos[0]), Number(curPos[1])] : null;
+    const lines = [], markers = [];
+    let leg = null, destIdx = pts.length - 1;
+    if (P) {
+      const state = ac && llOk(ac) ? ac : { lat: P[0], lon: P[1] };
+      leg = activeLeg(pts, state);
+      const i = leg ? leg.index : 0;
+      destIdx = i + 1;
+      if (leg && leg.roundTrip) {
+        lines.push({ kind: 'flown', a: ll(pts[i]), b: P });
+        lines.push({ kind: 'remaining', a: P, b: ll(pts[i + 1]) });
+      } else {
+        for (let k = 0; k < i; k++) lines.push({ kind: 'flown', a: ll(pts[k]), b: ll(pts[k + 1]) });
+        lines.push({ kind: 'flown', a: ll(pts[i]), b: P });
+        lines.push({ kind: 'remaining', a: P, b: ll(pts[i + 1]) });
+        for (let k = i + 1; k < pts.length - 1; k++) lines.push({ kind: 'remaining', a: ll(pts[k]), b: ll(pts[k + 1]) });
+      }
+    } else {
+      for (let k = 0; k < pts.length - 1; k++) lines.push({ kind: 'route', a: ll(pts[k]), b: ll(pts[k + 1]) });
+      // no position: final destination still highlighted for linear routes
+      if (isRoundTrip(pts)) destIdx = -1; // unknown which way without a position
+    }
+    const seen = new Map();
+    pts.forEach((p, idx) => {
+      const key = codeUp(p) || (p.lat.toFixed(3) + ',' + p.lon.toFixed(3));
+      const dest = idx === destIdx;
+      if (seen.has(key)) { if (dest) seen.get(key).dest = true; return; }
+      const m = { code: p.code || '', lat: p.lat, lon: p.lon, dest };
+      seen.set(key, m);
+      markers.push(m);
+    });
+    const destCode = destIdx >= 0 && pts[destIdx] ? (pts[destIdx].code || '') : null;
+    return { lines, markers, leg, destCode };
+  }
+
   const api = {
     azel, project, advance, extrapolate, ecef, orientationToLook, altColor, greatCircle, FT,
     MI_TO_KM, KT_TO_KMH, normUnits, fmtDist, fmtDistCompact, fmtAlt, fmtSpeed, fmtSpeedSecondary,
     fmtVRate, fmtTemp, rangeRingSteps,
+    activeLeg, fullPathPlan, isRoundTrip,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SkyMath = api;
 })(typeof self !== 'undefined' ? self : this);
