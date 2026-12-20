@@ -1,0 +1,86 @@
+# Changelog
+
+All notable user-facing changes to **OverMyHouse (`OverMyHouse-Live`)** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [2.1.0] - 2026-12-20
+
+### Added
+- **Hyperlocal weather & stargazing advisor** (`GET /api/weather`, powered by free keyless Open-Meteo): clickable HUD weather pill, 0–100 stargazing viewing rating, clearest upcoming window, practical gear tips (dew shield, tripod stability, layered clothing), 6-hour mini-forecast, and a live weather card at the top of **Sky Tonight**.
+- **Active NOAA/NWS & FAA NAS alerts strip** (`GET /api/weather`): appears cleanly in the HUD only when an active weather warning/watch/advisory or FAA Ground Stop / Ground Delay / closure is in effect (auto-skipped outside US coverage; zero clutter on calm days).
+- **Airport TSA security wait times** (`GET /api/airport-wait`): live per-terminal General & PreCheck checkpoint wait times for `DFW`, `JFK`, `LGA`, `EWR`, `DCA`, `DTW`, `PDX`, and `SLC`, with graceful fallback links to official security pages for all other airports.
+
+### Changed
+- Updated `README.md`, refreshed public NYC/JFK screenshots, and updated the Unraid Community Apps template for `v2.1.0`.
+
+## [2.0.1] - 2026-12-19
+
+### Fixed
+- **More realistic runway touchdown ETA physics**: accounts for remaining downwind, base, and final approach path distance and final-approach deceleration so landing countdowns no longer under-estimate aircraft flying downwind/base legs.
+
+## [2.0.0] - 2026-12-19
+
+### Added
+- **Tail View — 3D Chase Camera**: follow any selected aircraft from behind with procedural 3D fixed-wing and animated-rotor helicopter models, a green telemetry HUD, destination pointer & minimap, day/twilight/night sky, free **OpenFreeMap** 3D buildings & **AWS Terrarium** terrain, and a `2s` / `4s` / `10s` refresh picker (on by default; opt out with `TAIL_VIEW_ENABLED=0` or `?tail=0`).
+- **US FAA Airspace Zones overlay**: toggleable Map layer showing Class B/C/D airspace, special-use airspace (Restricted, Prohibited, Warning, Alert, MOA), and long-term national defense TFRs, fetched and cached server-side from keyless FAA ArcGIS services (on by default; opt out with `AIRSPACE_ENABLED=0` or `?airspace=0`).
+- **Mobile layout polish** for phones and tablets across Map and Tail View.
+
+### Fixed
+- **Multi-leg & round-trip routes** (e.g. `DFW → BMI → DFW`) now display and plot the active leg the aircraft is currently flying.
+
+### Security
+- **Public demo hardening (`DEMO_MODE=1`)**: Tail View refresh locked to `10s`, `/api/tail-lease` returns `403`, and demo `/api/airspace` requests are bounded to the demo region.
+
+## [1.5.0] - 2026-12-15
+
+### Added
+- **Local RTL-SDR receiver UI telemetry**: live `LOCAL SDR` HUD badge (`msg/s`, live & session-peak max reception range, avg RSSI) plus a color-coded 5-bar RSSI signal meter and decoded message count in Flight Details.
+- **`docker-compose.sdr.yml`**: one-command Docker stack pairing `ultrafeeder` + OverMyHouse, plus `LOCAL_ADSB_ONLY=1` for 100% offline local ADS-B reception.
+- **Docker secrets (`*_FILE`) support** for `ADSB_LOL_API_KEY_FILE`, `HA_TOKEN_FILE`, `DRIVE_TOMTOM_KEY_FILE`, and `DRIVE_HA_TOKEN_FILE`.
+
+## [1.4.2] - 2026-12-14
+
+### Fixed
+- Hardened `PUBLIC_BASE_URL` and `TRUST_PROXY` origin handling for Open Graph link previews (`og:url`, `og:image`) and same-origin write checks.
+
+## [1.4.0] - 2026-12-14
+
+### Added
+- **Public Demo Mode (`DEMO_MODE=1`)**: accessible welcome dialog, persistent corner badge, and disabled-in-demo control hints for stateless public demos.
+- **Open Graph preview metadata & social preview image** (`og-preview.png`) and MIT attribution guidelines (`v1.4.1`).
+
+## [1.3.0] - 2026-12-13
+
+### Added
+- **Live ISS, Tiangong & Hubble satellite pass tracker**: pure-JS Kepler + J2 propagator with CelesTrak GP caching (12 h), sky arcs, ground tracks, Earth-shadow visibility, and 24-hour pass predictions in **Sky Tonight**.
+- **Global weather radar (`RainViewer`)** with automatic US NWS NEXRAD / Global RainViewer selection and live switcher in Controls.
+- **1,150+ world airport catalog** (`HOME_AIRPORT_CODE`) and live **Imperial / Metric** unit toggle.
+
+## [1.2.0] - 2026-12-12
+
+### Added
+- **Sky Observatory & Sky Tonight briefing**: real-time Sun, Moon + phase, 5 bright planets, 10 constellations, bright stars, and 10 annual meteor showers across Ceiling View and 3D Yard.
+- **Registered aircraft owner lookup** (`adsbdb.com` + `hexdb.io` fallback, 30-day cache, trustee detection) and private jet (`PVT`) / military (`MIL`) badges.
+
+## [1.1.0] - 2026-12-11
+
+### Added
+- **3D Backyard View** with aviation HUD heading tape, elevation arcs, click-to-aim, and mobile Compass / AR mode.
+- **Recently Overhead (`O`)** rolling 30-minute pass log, traffic filter chips, and altitude-colored flight trails (`v1.1.1`).
+
+## [1.0.2] - 2026-12-10
+
+### Added
+- Initial public MIT release of **OverMyHouse (`OverMyHouse-Live`)**: Nocturne ATC flight radar map, Ceiling View projector mode, NWS NEXRAD weather radar, watched-flight airport pickup countdowns, Unraid Community Apps template, and hardened multi-arch (`amd64` + `arm64`) GHCR container with Sigstore provenance & SPDX SBOM attestations.
+
+[2.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.1.0
+[2.0.1]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.0.1
+[2.0.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.0.0
+[1.5.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v1.5.0
+[1.4.2]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v1.4.2
+[1.4.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v1.4.0
+[1.3.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v1.3.0
+[1.2.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v1.2.0
+[1.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v1.1.0
+[1.0.2]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v1.0.2

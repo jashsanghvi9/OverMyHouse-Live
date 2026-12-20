@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:2.1.0</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:latest</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
@@ -10,7 +10,7 @@
   <Project>https://github.com/jashsanghvi9/OverMyHouse-Live</Project>
   <Overview>Live demo: https://overmyhouse.jashsanghvi.com
 
-OverMyHouse (OverMyHouse-Live) — A lightweight, zero-hardware live flight radar map, ceiling projector view, 3D backyard viewer, 3D Tail View chase camera (fixed-wing &amp; animated-rotor helicopters over free OpenFreeMap 3D buildings &amp; AWS terrain), optional US FAA Airspace Zones overlay (Class B/C/D, SUA &amp; national defense TFRs), Global RainViewer &amp; US NEXRAD weather radar, live ISS / Tiangong / Hubble satellite pass tracker, and real-time sky observatory. Tracks watched flights with airport pickup "Leave by" countdowns, private jet owner lookups, Metric &amp; Imperial units, local RTL-SDR receiver telemetry (msg/s, max range &amp; RSSI signal bars), and real-time planets, constellations, and meteor showers — all in a hardened ~50 MB read-only container.
+OverMyHouse (OverMyHouse-Live) — A lightweight, zero-hardware live flight radar map, ceiling projector view, 3D backyard viewer, 3D Tail View chase camera (fixed-wing &amp; animated-rotor helicopters over free OpenFreeMap 3D buildings &amp; AWS terrain), US FAA Airspace Zones overlay (Class B/C/D, SUA &amp; national defense TFRs), hyperlocal weather &amp; stargazing gear advisor (Open-Meteo), live NOAA/NWS weather &amp; FAA airport delay alerts, live TSA security checkpoint wait times for major US hubs, Global RainViewer &amp; US NEXRAD weather radar, live ISS / Tiangong / Hubble satellite pass tracker, and real-time sky observatory. Tracks watched flights with airport pickup "Leave by" countdowns, private jet owner lookups, Metric &amp; Imperial units, local RTL-SDR receiver telemetry (msg/s, max range &amp; RSSI signal bars), and real-time planets, constellations, and meteor showers — all in a hardened ~50 MB read-only container.
 
 Your home coordinates stay on your server, except for map and radar tiles your browser loads and the optional drive-time feature. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km).</Overview>
   <Category>Tools:Utilities HomeAutomation: Status:Stable</Category>
@@ -18,8 +18,14 @@ Your home coordinates stay on your server, except for map and radar tiles your b
   <TemplateURL>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/overmyhouse-live.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/icon.png</Icon>
   <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m</ExtraParams>
-  <Date>2026-12-19</Date>
+  <Date>2026-12-20</Date>
   <Changes>
+###2026-12-20###
+- New hyperlocal weather &amp; stargazing advisor (Open-Meteo, global, keyless): clickable HUD weather pill, 0-100 stargazing viewing score, clearest upcoming window, practical gear tips (dew shield, tripod stability, layers), and a live weather card inside Sky Tonight.
+- New live active alerts strip in the HUD (hidden when calm): official NOAA/NWS weather watches/warnings/advisories and FAA NAS airport Ground Stops, Ground Delays, and closures.
+- New airport TSA security checkpoint wait times (live per-terminal General &amp; PreCheck lanes for DFW, JFK, LGA, EWR, DCA, DTW, PDX, and SLC, plus official security page fallback for other airports).
+- More realistic runway touchdown ETA physics for downwind/base/final approach legs.
+
 ###2026-12-19###
 - New 3D Tail View chase camera behind any selected aircraft, with original 3D models for fixed-wing aircraft and helicopters (animated rotors), a green telemetry HUD, and a 2s / 4s / 10s refresh picker. On by default; set TAIL_VIEW_ENABLED=0 to turn it off.
 - New US FAA Airspace Zones overlay on the Map: Class B, C and D airspace, special use airspace, and long-term national defense TFR areas. On by default; set AIRSPACE_ENABLED=0 to turn it off.
