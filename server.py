@@ -4,7 +4,7 @@ try:
     import fcntl as _fcntl
 except ImportError:
     _fcntl = None
-import airspace as airspace_lib, dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib
+import airspace as airspace_lib, airport_wait as airport_wait_lib, dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib, weather_alerts as weather_alerts_lib
 from collections import deque
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -302,7 +302,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/2.0.1 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/2.1.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -2535,6 +2535,30 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/radar":
             last_activity = time.time()
             return self.js(200, get_rainviewer_radar())
+        if path == "/api/weather":
+            last_activity = time.time()
+            qs = urllib.parse.parse_qs(query)
+            hub_code = HUB["code"] if HUB else ""
+            req_ap = "" if DEMO_MODE else (qs.get("airport") or [""])[0]
+            ap_code = airport_wait_lib.normalize_airport_code(req_ap) or hub_code
+            return self.js(200, weather_alerts_lib.get_weather_bundle(
+                HOME_LAT, HOME_LON, airport_code=ap_code, ua=UA,
+            ))
+        if path == "/api/airport-wait":
+            last_activity = time.time()
+            qs = urllib.parse.parse_qs(query)
+            hub_code = HUB["code"] if HUB else ""
+            req_code = "" if DEMO_MODE else (qs.get("code") or [""])[0]
+            ap_code = airport_wait_lib.normalize_airport_code(req_code) or hub_code
+            data = airport_wait_lib.get_airport_wait(ap_code, ua=UA)
+            if ap_code:
+                faa = weather_alerts_lib.get_faa_status(ap_code, ua=UA)
+                data["faa_alerts"] = faa.get("alerts") or []
+                data["faa_ok"] = bool(faa.get("ok"))
+            else:
+                data["faa_alerts"] = []
+                data["faa_ok"] = True
+            return self.js(200, data)
         if path == "/api/events":
             last_activity = time.time()
             return self.stream_events()

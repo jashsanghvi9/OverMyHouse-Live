@@ -14,7 +14,8 @@ const FRAME_MS = 33;
 let view = ['map', 'sky', 'fpv'].includes(qs.get('view')) ? qs.get('view') : (kiosk ? 'sky' : 'map');
 let rotOverride = qs.has('rot') ? Number(qs.get('rot')) || 0 : null;
 let rotServer = 0, lastState = null, recvAt = performance.now();
-let detailHex = null, detailAirport = null, selectedHex = null, selectedTrack = null, selectedTrackAt = 0, routeFitted = false;
+let detailHex = null, detailAirport = null, detailMode = null, selectedHex = null, selectedTrack = null, selectedTrackAt = 0, routeFitted = false;
+let weatherData = null, airportWaitData = null;
 let activeFilter = 'all';
 let radarLayer = null, radarOn = localStorage.getItem('radarOn') === '1', radarRefreshTimer = 0, radarReqId = 0;
 let radarProvider = localStorage.getItem('radarProvider') === 'rainviewer' ? 'rainviewer'
@@ -652,7 +653,17 @@ function render(d) {
     if (d.sdr.ac_total) tipBits.push(`${d.sdr.ac_total} heard (${d.sdr.ac_pos} with pos)`);
     sdrPill = `<span class="hud-pill sdr" title="${esc(tipBits.join(' · '))}"><b>Local SDR</b>${bits.length ? ` · ${esc(bits.join(' · '))}` : ''}</span>`;
   }
-  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${landing && hc ? `<span class="hud-pill amber"><b>${landing}</b> ${esc(hc)} approach</span>` : ''}<span class="hud-pill">${SkyMath.fmtDist(radiusMi, units, { round: true })}</span>${sdrPill}`;
+  let wxPill = '';
+  if (weatherData && weatherData.weather) {
+    const wx = weatherData.weather;
+    const sg = weatherData.stargazing;
+    const tTxt = fmtWxTemp(wx);
+    const cond = wx.condition || '';
+    const wxCls = sg ? (sg.rating === 'excellent' || sg.rating === 'good' ? ' wx-good' : sg.rating === 'poor' ? ' wx-poor' : '') : '';
+    const tipBits = [cond, wx.cloud_cover_pct != null ? `${wx.cloud_cover_pct}% clouds` : '', sg ? `${sg.label} (${sg.score}/100)` : '', 'Click for weather & stargazing details'].filter(Boolean);
+    wxPill = `<button type="button" class="hud-pill wx-pill${wxCls}" data-act="weather" title="${esc(tipBits.join(' · '))}"><b>${esc(tTxt)}</b>${cond ? ` · ${esc(cond)}` : ''}</button>`;
+  }
+  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${landing && hc ? `<span class="hud-pill amber"><b>${landing}</b> ${esc(hc)} approach</span>` : ''}<span class="hud-pill">${SkyMath.fmtDist(radiusMi, units, { round: true })}</span>${wxPill}${sdrPill}`;
   const sumEl = $('summary');
   if (sumEl._html !== sumHtml) { sumEl.innerHTML = sumHtml; sumEl._html = sumHtml; }
   const f = $('feed');
@@ -1074,19 +1085,185 @@ function openDetail(a) {
   if (!a) return;
   detailHex = a._historical ? null : (a.hex || null);
   detailAirport = null;
+  detailMode = null;
   if (a.hex) selectFlight(a.hex);
   renderFlightDetail(a);
+  if (!$('detail').open) $('detail').showModal();
+}
+
+function safeHttpsUrl(u) {
+  return typeof u === 'string' && /^https:\/\//i.test(u) ? u : '';
+}
+
+function fmtWxTemp(wx, fieldF, fieldC) {
+  if (!wx) return '';
+  const f = wx[fieldF || 'temp_f'], c = wx[fieldC || 'temp_c'];
+  if (units === 'metric') return c != null ? `${Math.round(c)}°C` : '';
+  return f != null ? `${Math.round(f)}°F` : '';
+}
+
+function fmtWxWind(wx) {
+  if (!wx || wx.wind_mph == null) return '';
+  if (units === 'metric') {
+    const g = wx.gusts_kmh != null && wx.gusts_kmh >= (wx.wind_kmh || 0) + 6 ? ` (gusts ${Math.round(wx.gusts_kmh)} km/h)` : '';
+    return `${Math.round(wx.wind_kmh)} km/h${g}`;
+  }
+  const g = wx.gusts_mph != null && wx.gusts_mph >= (wx.wind_mph || 0) + 4 ? ` (gusts ${Math.round(wx.gusts_mph)} mph)` : '';
+  return `${Math.round(wx.wind_mph)} mph${g}`;
+}
+
+function fmtWxVis(wx) {
+  if (!wx) return '';
+  if (units === 'metric') return wx.visibility_km != null ? `${wx.visibility_km} km` : '';
+  return wx.visibility_mi != null ? `${wx.visibility_mi} mi` : '';
+}
+
+function renderAlertsHtml(alerts) {
+  if (!alerts || !alerts.length) return '';
+  return alerts.map((a) => {
+    const sev = String(a.severity || 'Moderate');
+    const sevCls = `sev-${sev.toLowerCase()}`;
+    const src = a.source === 'faa' ? 'FAA NAS' : 'NOAA/NWS';
+    const metaBits = [src, a.area, a.expires ? `Expires ${a.expires.replace('T', ' ').slice(0, 16)}` : (a.end_time ? `Until ${a.end_time}` : '')].filter(Boolean);
+    const link = safeHttpsUrl(a.url);
+    return `<article class="alert-card ${esc(sevCls)}">
+      <h3><span class="alert-sev">${esc(sev)}</span><span>${esc(a.event || a.headline || 'Alert')}</span></h3>
+      ${a.headline && a.headline !== a.event ? `<p><b>${esc(a.headline)}</b></p>` : ''}
+      ${metaBits.length ? `<p class="alert-meta">${esc(metaBits.join(' · '))}</p>` : ''}
+      ${a.description ? `<p>${esc(a.description)}</p>` : ''}
+      ${a.instruction ? `<p><em>${esc(a.instruction)}</em></p>` : ''}
+      ${link ? `<p class="alert-meta"><a href="${esc(link)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">Official details ↗</a></p>` : ''}
+    </article>`;
+  }).join('');
+}
+
+function renderSecurityWaitSection(waitData) {
+  if (!waitData) return '';
+  const faa = waitData.faa_alerts || [];
+  const offUrl = safeHttpsUrl(waitData.official_url);
+  let html = '';
+  if (faa.length) {
+    html += `<div class="tsa-section"><h3><span>FAA Airport Status (${esc(waitData.airport)})</span></h3>${renderAlertsHtml(faa)}</div>`;
+  }
+  if (!waitData.supported && !offUrl) return html;
+  const linkHtml = offUrl ? `<a href="${esc(offUrl)}" target="_blank" rel="noopener noreferrer">Official security page ↗</a>` : '';
+  if (!waitData.supported) {
+    return `${html}<div class="tsa-section"><h3><span>Security Wait Times</span>${linkHtml}</h3><p class="wx-sg-sum">Live checkpoint wait times aren’t published via an open feed for ${esc(waitData.airport)}. Use the official page above before drop-off.</p></div>`;
+  }
+  if (!waitData.ok || !waitData.terminals || !waitData.terminals.length) {
+    return `${html}<div class="tsa-section"><h3><span>Security Wait Times (${esc(waitData.airport)})</span>${linkHtml}</h3><p class="wx-sg-sum">Live security wait times are temporarily unavailable.</p></div>`;
+  }
+  const sumTxt = waitData.summary && waitData.summary.display ? `<p class="wx-sg-sum"><b>${esc(waitData.summary.display)}</b> · ${waitData.summary.open_checkpoints}/${waitData.summary.total_checkpoints} checkpoints open (${esc(waitData.source || 'Live')})</p>` : '';
+  const termsHtml = waitData.terminals.map((t) => {
+    const bits = [];
+    if (t.general_min != null) bits.push(t.general_min === t.general_max ? `${t.general_min}m gen` : `${t.general_min}–${t.general_max}m gen`);
+    if (t.precheck_min != null) bits.push(t.precheck_min === t.precheck_max ? `${t.precheck_min}m Pre` : `${t.precheck_min}–${t.precheck_max}m Pre`);
+    const cpsHtml = (t.checkpoints || []).map((c) => {
+      const cls = ['tsa-cp', c.lane_kind === 'precheck' ? 'pre' : '', !c.open ? 'closed' : (c.wait_min >= 30 ? 'very-busy' : c.wait_min >= 15 ? 'busy' : '')].filter(Boolean).join(' ');
+      const laneTag = c.lane_kind === 'precheck' ? ' Pre' : (c.lane_kind === 'priority' ? ' Pri' : '');
+      const titleAttr = c.hours ? ` title="Hours: ${esc(c.hours)}"` : '';
+      return `<span class="${cls}"${titleAttr}>${esc(c.name)}${laneTag}: <b>${esc(c.status)}</b></span>`;
+    }).join('');
+    return `<div class="tsa-term"><div class="tsa-term-head"><b>${esc(t.terminal)}</b><span>${esc(bits.join(' · ') || `${t.open_count} open`)}</span></div><div class="tsa-cps">${cpsHtml}</div></div>`;
+  }).join('');
+  return `${html}<div class="tsa-section"><h3><span>Security Wait Times (${esc(waitData.airport)})</span>${linkHtml}</h3>${sumTxt}${termsHtml}</div>`;
+}
+
+function openWeatherDetail() {
+  if (!weatherData || !weatherData.weather) return;
+  detailHex = null;
+  detailAirport = null;
+  detailMode = 'weather';
+  const wx = weatherData.weather;
+  const sg = weatherData.stargazing;
+  $('detail-title').textContent = `${fmtWxTemp(wx)} · ${wx.condition || 'Local Weather'}`;
+  const subEl = $('detail-sub');
+  const subParts = ['Hyperlocal Open-Meteo'];
+  if (sg) subParts.push(`${sg.label} (${sg.score}/100)`);
+  if (weatherData.weather_stale) subParts.push('Cached');
+  subEl.textContent = subParts.join(' · ');
+  subEl.hidden = false;
+
+  const tiles = `<div class="dlg-tiles">
+    <div class="dlg-tile"><span class="t-k">Feels Like</span><span class="t-v">${esc(fmtWxTemp(wx, 'feels_like_f', 'feels_like_c') || '—')}</span><span class="t-s">Humidity ${wx.humidity_pct != null ? `${wx.humidity_pct}%` : '—'}</span></div>
+    <div class="dlg-tile"><span class="t-k">Cloud Cover</span><span class="t-v">${wx.cloud_cover_pct != null ? `${wx.cloud_cover_pct}%` : '—'}</span><span class="t-s">${wx.cloud_low_pct != null ? `L ${wx.cloud_low_pct}% · M ${wx.cloud_mid_pct}% · H ${wx.cloud_high_pct}%` : ''}</span></div>
+    <div class="dlg-tile"><span class="t-k">Dew Point</span><span class="t-v">${esc(fmtWxTemp(wx, 'dew_point_f', 'dew_point_c') || '—')}</span><span class="t-s">${sg && sg.dew_risk ? 'Dew risk on optics' : 'Dry enough for optics'}</span></div>
+    <div class="dlg-tile"><span class="t-k">Wind &amp; Vis</span><span class="t-v">${esc(fmtWxWind(wx) || '—')}</span><span class="t-s">Vis ${esc(fmtWxVis(wx) || '—')}</span></div>
+  </div>`;
+
+  let sgHtml = '';
+  if (sg) {
+    const gearLi = (sg.gear || []).map((g) => `<li>${esc(g)}</li>`).join('');
+    sgHtml = `<div class="wx-stargaze-box rating-${esc(sg.rating)}">
+      <div class="wx-sg-head"><span class="wx-sg-lbl">${esc(sg.label)}</span><span class="wx-sg-score">${sg.score}/100</span></div>
+      ${sg.summary ? `<p class="wx-sg-sum">${esc(sg.summary)}</p>` : ''}
+      ${gearLi ? `<ul class="wx-gear">${gearLi}</ul>` : ''}
+    </div>`;
+  }
+
+  let hrHtml = '';
+  if (Array.isArray(wx.hourly) && wx.hourly.length) {
+    const cells = wx.hourly.slice(0, 6).map((h) => {
+      const hrLbl = h.hours_ahead === 0 ? 'Now' : `+${h.hours_ahead}h`;
+      const t = units === 'metric' ? (h.temp_c != null ? `${Math.round(h.temp_c)}°C` : '—') : (h.temp_f != null ? `${Math.round(h.temp_f)}°F` : '—');
+      const cld = h.cloud_cover_pct != null ? `${h.cloud_cover_pct}% cld` : '';
+      const pp = h.precip_prob_pct ? ` · ${h.precip_prob_pct}%` : '';
+      return `<div class="wx-hr"><span>${esc(hrLbl)}</span><b>${esc(t)}</b><span>${esc(cld + pp)}</span></div>`;
+    }).join('');
+    hrHtml = `<div class="wx-hourly" aria-label="Next 6 hours forecast">${cells}</div>`;
+  }
+
+  const alertsHtml = (weatherData.alerts && weatherData.alerts.length)
+    ? `<div class="tsa-section"><h3><span>Active Alerts (${weatherData.alerts.length})</span></h3>${renderAlertsHtml(weatherData.alerts)}</div>`
+    : '';
+
+  $('detail-body').innerHTML = `${tiles}${sgHtml}${hrHtml}${alertsHtml}`;
+  $('detail-actions').hidden = true;
+  if (!$('detail').open) $('detail').showModal();
+}
+
+function openAlertsDetail() {
+  const alerts = (weatherData && weatherData.alerts) || [];
+  if (!alerts.length) return;
+  detailHex = null;
+  detailAirport = null;
+  detailMode = 'alerts';
+  $('detail-title').textContent = `Active Alerts (${alerts.length})`;
+  const subEl = $('detail-sub');
+  subEl.textContent = 'Live NOAA/NWS weather & FAA airport advisories';
+  subEl.hidden = false;
+  $('detail-body').innerHTML = renderAlertsHtml(alerts);
+  $('detail-actions').hidden = true;
+  if (!$('detail').open) $('detail').showModal();
+}
+
+function openAirportWaitDetail() {
+  if (!airportWaitData || !airportWaitData.airport) return;
+  detailHex = null;
+  detailAirport = null;
+  detailMode = 'wait';
+  const hc = hubInfo();
+  $('detail-title').textContent = `${airportWaitData.airport} · Security & Status`;
+  const subEl = $('detail-sub');
+  subEl.textContent = (hc && hc.code === airportWaitData.airport && hc.name) ? hc.name : 'Live TSA checkpoints & FAA status';
+  subEl.hidden = false;
+  $('detail-body').innerHTML = renderSecurityWaitSection(airportWaitData);
+  $('detail-actions').hidden = true;
   if (!$('detail').open) $('detail').showModal();
 }
 
 function openAirport(a) {
   detailHex = null;
   detailAirport = a;
+  detailMode = null;
   $('detail-title').textContent = `${a.code} · ${a.name}`;
   const subEl = $('detail-sub');
   subEl.textContent = a.city || '';
   subEl.hidden = !a.city;
   const w = a.weather || {};
+  const waitHtml = (airportWaitData && airportWaitData.airport === String(a.code || '').toUpperCase())
+    ? renderSecurityWaitSection(airportWaitData)
+    : '';
   $('detail-body').innerHTML = `<dl>
     ${row('Location', esc([a.city, a.d_home != null ? `${SkyMath.fmtDist(a.d_home, units)} from home` : ''].filter(Boolean).join(' · ')))}
     ${row('Elevation', a.elev_ft != null ? SkyMath.fmtAlt(a.elev_ft, units) : '')}
@@ -1096,7 +1273,7 @@ function openAirport(a) {
     ${row('Temperature', w.temp_f != null ? SkyMath.fmtTemp(w.temp_f, units) : '')}
     ${w.raw ? row('METAR', esc(w.raw)) : ''}
     ${w.note ? row('Note', esc(w.note)) : ''}
-  </dl>`;
+  </dl>${waitHtml}`;
   $('detail-actions').hidden = true;
   if (!$('detail').open) $('detail').showModal();
 }
@@ -1104,6 +1281,7 @@ function openAirport(a) {
 function closeDetail() {
   detailHex = null;
   detailAirport = null;
+  detailMode = null;
   if ($('detail').open) $('detail').close();
 }
 $('detail-close').addEventListener('click', closeDetail);
@@ -1166,22 +1344,54 @@ $('detail-actions').addEventListener('click', async (e) => {
   }
 });
 
+function renderAlertsBar() {
+  const bar = $('alerts-bar');
+  if (!bar) return;
+  const alerts = (weatherData && Array.isArray(weatherData.alerts)) ? weatherData.alerts : [];
+  if (!alerts.length) {
+    bar.hidden = true;
+    if (bar._html !== '') { bar.innerHTML = ''; bar._html = ''; }
+    return;
+  }
+  bar.hidden = false;
+  const shown = alerts.slice(0, 2);
+  const extra = alerts.length > 2 ? `<button type="button" class="alert-chip sev-moderate" data-act="alerts"><span class="alert-chip-txt">+${alerts.length - 2} more</span></button>` : '';
+  const html = shown.map((a) => {
+    const sevCls = `sev-${String(a.severity || 'moderate').toLowerCase()}`;
+    const lbl = a.source === 'faa' ? (a.headline || a.event) : (a.event || a.headline);
+    return `<button type="button" class="alert-chip ${esc(sevCls)}" data-act="alerts" title="${esc(a.headline || lbl)}"><span class="alert-chip-txt">${esc(lbl)}</span></button>`;
+  }).join('') + extra;
+  if (bar._html !== html) { bar.innerHTML = html; bar._html = html; }
+}
+
 function renderDrive(dr) {
   const el = $('drive');
-  if (!dr || dr.use_min == null) { el.textContent = ''; return; }
   const hc = hubCode();
-  const prefix = hc ? `${esc(hc)} drive` : 'Airport drive';
-  const b = (n) => `<b>${n} min</b>`;
-  if (dr.traffic) {
-    const parts = [];
-    if (dr.tolls_min != null) parts.push(`${b(dr.tolls_min)} tolls`);
-    if (dr.no_tolls_min != null) parts.push(`${b(dr.no_tolls_min)} free`);
-    el.innerHTML = `${prefix}: ${parts.join(' · ')}<span class="drv-tag">Live</span>`;
-  } else {
-    el.innerHTML = `${prefix}: ~${b(dr.plain_min ?? dr.use_min)} (no traffic data)`;
+  const pieces = [];
+  if (dr && dr.use_min != null) {
+    const prefix = hc ? `${esc(hc)} drive` : 'Airport drive';
+    const b = (n) => `<b>${n} min</b>`;
+    if (dr.traffic) {
+      const parts = [];
+      if (dr.tolls_min != null) parts.push(`${b(dr.tolls_min)} tolls`);
+      if (dr.no_tolls_min != null) parts.push(`${b(dr.no_tolls_min)} free`);
+      pieces.push(`<span>${prefix}: ${parts.join(' · ')}<span class="drv-tag">Live</span></span>`);
+    } else {
+      pieces.push(`<span>${prefix}: ~${b(dr.plain_min ?? dr.use_min)} (no traffic data)</span>`);
+    }
+    $('t-tolls').setAttribute('aria-pressed', String(dr.pref === 'tolls'));
+    $('t-no').setAttribute('aria-pressed', String(dr.pref === 'no_tolls'));
   }
-  $('t-tolls').setAttribute('aria-pressed', String(dr.pref === 'tolls'));
-  $('t-no').setAttribute('aria-pressed', String(dr.pref === 'no_tolls'));
+  if (airportWaitData && airportWaitData.airport && (airportWaitData.supported && airportWaitData.ok && airportWaitData.summary)) {
+    const sm = airportWaitData.summary;
+    const rangeTxt = sm.general_min != null
+      ? (sm.general_min === sm.general_max ? `${sm.general_min}m` : `${sm.general_min}–${sm.general_max}m`)
+      : (sm.precheck_min != null ? `${sm.precheck_min}m Pre` : 'Live');
+    const faaFlag = (airportWaitData.faa_alerts || []).some((a) => !a.ga_ppr_only) ? ' · FAA Alert' : '';
+    pieces.push(`<button type="button" class="tsa-chip level-${esc(sm.level || 'unknown')}" data-act="wait" title="${esc(`${airportWaitData.airport} security wait times: ${sm.display || ''}`)}">${esc(airportWaitData.airport)} TSA · <b>${esc(rangeTxt)}</b>${esc(faaFlag)}</button>`);
+  }
+  const html = pieces.join('');
+  if (el._html !== html) { el.innerHTML = html; el._html = html; }
 }
 
 const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -1373,6 +1583,7 @@ function setUnits(u, save) {
     render(lastState);
     if (skyGuideOpen && !kiosk && (view === 'sky' || view === 'fpv')) renderSkyGuide(true);
     if (detailAirport && $('detail').open) openAirport(detailAirport);
+    else if (detailMode === 'weather' && $('detail').open) openWeatherDetail();
   }
 }
 
@@ -1839,6 +2050,50 @@ async function fetchSatellites() {
   } catch (_) {}
 }
 
+async function fetchWeather() {
+  try {
+    const r = await fetch('api/weather', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d) {
+      weatherData = d;
+      renderAlertsBar();
+      if (lastState) render(lastState);
+      if (skyGuideOpen && !kiosk && (view === 'sky' || view === 'fpv')) renderSkyGuide(true);
+      if ($('detail').open) {
+        if (detailMode === 'weather') openWeatherDetail();
+        else if (detailMode === 'alerts') openAlertsDetail();
+      }
+    }
+  } catch (_) {}
+}
+
+async function fetchAirportWait() {
+  try {
+    const r = await fetch('api/airport-wait', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d) {
+      airportWaitData = d;
+      renderDrive(lastState && lastState.drive);
+      if ($('detail').open) {
+        if (detailMode === 'wait') openAirportWaitDetail();
+        else if (detailAirport && String(detailAirport.code || '').toUpperCase() === d.airport) openAirport(detailAirport);
+      }
+    }
+  } catch (_) {}
+}
+
+$('summary').addEventListener('click', (e) => {
+  if (e.target.closest('button[data-act="weather"]')) openWeatherDetail();
+});
+$('alerts-bar').addEventListener('click', (e) => {
+  if (e.target.closest('button[data-act="alerts"]')) openAlertsDetail();
+});
+$('drive').addEventListener('click', (e) => {
+  if (e.target.closest('button[data-act="wait"]')) openAirportWaitDetail();
+});
+
 function renderSkyGuide(force) {
   if (typeof SkyAstro === 'undefined' || !home) return;
   const now = performance.now();
@@ -1850,10 +2105,28 @@ function renderSkyGuide(force) {
   const satItems = (typeof SkySats !== 'undefined' && satCatalog.length && qs.get('stars') !== '0')
     ? SkySats.buildPassItems(satCatalog, home.lat, home.lon, home.elev_m || 200, dNow, units)
     : [];
-  const allItems = [...satItems, ...bull.items];
+  const wxItems = [];
+  if (weatherData && weatherData.weather && weatherData.stargazing) {
+    const wx = weatherData.weather;
+    const sg = weatherData.stargazing;
+    const tone = (sg.rating === 'excellent' || sg.rating === 'good') ? 'wx-good' : (sg.rating === 'fair' ? 'wx-fair' : 'wx-poor');
+    const titleBits = [fmtWxTemp(wx), wx.condition, wx.cloud_cover_pct != null ? `${wx.cloud_cover_pct}% clouds` : ''].filter(Boolean);
+    const bodyBits = [sg.summary, sg.gear && sg.gear.length ? `Gear: ${sg.gear.slice(0, 2).join(' · ')}` : ''].filter(Boolean);
+    wxItems.push({
+      badge: sg.label,
+      tone,
+      title: titleBits.join(' · '),
+      body: bodyBits.join(' · '),
+      weatherCard: true,
+    });
+  }
+  const allItems = [...wxItems, ...satItems, ...bull.items];
   $('sky-guide-sub').textContent = bull.headline;
   const root = $('sky-guide-list');
   const html = allItems.map((it) => {
+    if (it.weatherCard) {
+      return `<button type="button" class="sg-item tone-${esc(it.tone)} aimable" role="listitem" data-act="weather"><span class="sg-top"><span class="sg-badge">${esc(it.badge)}</span><span class="sg-aim">Details ↗</span></span><span class="sg-title">${esc(it.title)}</span><span class="sg-body">${esc(it.body)}</span></button>`;
+    }
     const aimTag = it.aimable ? `<span class="sg-aim">${view === 'fpv' ? 'Aim ↗' : 'Spot ↗'}</span>` : '';
     const attrs = it.aimable ? ` data-az="${it.az.toFixed(2)}" data-el="${it.el.toFixed(2)}" data-title="${esc(it.title)}"` : '';
     const tag = it.aimable ? 'button' : 'div';
@@ -1879,6 +2152,7 @@ function setSkyGuideOpen(open, save) {
 $('toggle-sky-guide').addEventListener('click', () => setSkyGuideOpen(!skyGuideOpen, true));
 $('sky-guide-close').addEventListener('click', () => setSkyGuideOpen(false, true));
 $('sky-guide-list').addEventListener('click', (e) => {
+  if (e.target.closest('button[data-act="weather"]')) { openWeatherDetail(); return; }
   const btn = e.target.closest('button.sg-item[data-az]');
   if (!btn) return;
   const az = Number(btn.dataset.az), el = Number(btn.dataset.el), title = btn.dataset.title || '';
@@ -1995,6 +2269,8 @@ Sky.setRadius(radiusMi);
 Fpv.setRadius(radiusMi);
 requestAnimationFrame(frame);
 syncWakeLock();
-fetchMeta().then(() => { poll(); startStream(); fetchSatellites(); });
+fetchMeta().then(() => { poll(); startStream(); fetchSatellites(); fetchWeather(); fetchAirportWait(); });
 setInterval(fetchMeta, 180000);
 setInterval(fetchSatellites, 21600000);
+setInterval(fetchWeather, 300000);
+setInterval(fetchAirportWait, 180000);

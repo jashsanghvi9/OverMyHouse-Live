@@ -41,7 +41,7 @@ services:
       - adsb_net
 
   overmyhouse:
-    image: ghcr.io/jashsanghvi9/overmyhouse-live:2.0.1
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:2.1.0
     container_name: overmyhouse
     restart: unless-stopped
     depends_on:
