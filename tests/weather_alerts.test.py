@@ -305,6 +305,41 @@ class WeatherAlertsTests(unittest.TestCase):
         self.assertFalse(aus["supported"])
         self.assertIn("austintexas.gov", aus["official_url"])
 
+    def test_taf_and_pirep_parsing(self):
+        sample_taf = [{
+            "icaoId": "KJFK",
+            "name": "JFK Intl",
+            "issueTime": "2026-12-20T17:35:00Z",
+            "validTimeFrom": 1797789600,
+            "validTimeTo": 1797897600,
+            "rawTAF": "TAF KJFK 201735Z 2018/2124 22012G20KT P6SM SCT040",
+            "fcsts": [{"timeFrom": 1797789600, "timeTo": 1797825600, "wdir": 220, "wspd": 12, "wgst": 20, "visib": "6+", "clouds": [{"cover": "SCT", "base": 4000}]}],
+        }]
+        sample_pireps = [
+            {"obsTime": 1797788460, "acType": "B738", "fltLvl": 120, "lat": 40.6, "lon": -73.8, "tbInt1": "MOD", "tbType1": "CHOP", "pirepType": "URGENT", "rawOb": "JFK UUA /OV JFK/FL120/TP B738/TB MOD CHOP"},
+            {"obsTime": 1797788400, "acType": "C172", "fltLvl": 40, "lat": 40.7, "lon": -74.0, "icgInt1": "LGT", "icgType1": "RIME", "pirepType": "PIREP", "rawOb": "TEB UA /OV TEB/FL040/TP C172/IC LGT RIME"},
+        ]
+        res = weather_alerts.get_aviation_weather(
+            40.64, -73.78, airport_code="JFK", now=1000.0,
+            get=lambda u: sample_taf if "/taf?" in u else sample_pireps,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["icao"], "KJFK")
+        self.assertEqual(res["taf"]["periods"][0]["wind"], "220° 12 kt G20")
+        self.assertEqual(res["pirep_count"], 2)
+        self.assertEqual(res["turbulence_reports"], 1)
+        self.assertEqual(res["icing_reports"], 1)
+        self.assertEqual(res["urgent_reports"], 1)
+        self.assertTrue(res["pireps"][0]["urgent"])
+
+        # Newest PIREPs are kept when truncated by limit
+        newest_first = weather_alerts.parse_pireps([
+            {"obsTime": 1700000100, "acType": "OLD", "rawOb": "OLD"},
+            {"obsTime": 1700000900, "acType": "NEW", "rawOb": "NEW"},
+            {"obsTime": 1700000500, "acType": "MID", "rawOb": "MID"},
+        ], limit=2)
+        self.assertEqual([p["aircraft_type"] for p in newest_first], ["NEW", "MID"])
+
     def test_http_endpoints_and_demo_mode_locking(self):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
@@ -376,6 +411,33 @@ class WeatherAlertsTests(unittest.TestCase):
             airport_wait.get_airport_wait = orig_wait
             weather_alerts.get_faa_status = orig_faa
             server.DEMO_MODE = orig_demo
+
+
+    def test_pireps_sorted_strictly_newest_first_before_limit(self):
+        # Mixed report kinds (urgent, turbulence, plain) arriving out of order, as from combined sources.
+        raw = [
+            {"obsTime": 1700000100, "acType": "OLD_URGENT", "pirepType": "URGENT", "rawOb": "AAA UUA /TB SEV"},
+            {"obsTime": 1700000900, "acType": "NEWEST_PLAIN", "pirepType": "PIREP", "rawOb": "BBB UA /SK SKC"},
+            {"obsTime": 1700000500, "acType": "MID_TURB", "pirepType": "PIREP", "tbInt1": "MOD", "rawOb": "CCC UA /TB MOD"},
+            {"obsTime": 1700000700, "acType": "SECOND_ICING", "pirepType": "PIREP", "icgInt1": "LGT", "rawOb": "DDD UA /IC LGT"},
+            {"obsTime": 1700000300, "acType": "OLDER_PLAIN", "pirepType": "PIREP", "rawOb": "EEE UA /SK OVC"},
+        ]
+        got = weather_alerts.parse_pireps(list(reversed(raw)), limit=3)
+        self.assertEqual([p["aircraft_type"] for p in got], ["NEWEST_PLAIN", "SECOND_ICING", "MID_TURB"])
+        times = [p["time_utc"] for p in got]
+        self.assertEqual(times, sorted(times, reverse=True))
+        allev = weather_alerts.parse_pireps(raw, limit=15)
+        self.assertEqual(
+            [p["aircraft_type"] for p in allev],
+            ["NEWEST_PLAIN", "SECOND_ICING", "MID_TURB", "OLDER_PLAIN", "OLD_URGENT"],
+        )
+        # An older urgent report must not jump ahead of newer reports, and is still counted.
+        res = weather_alerts.get_aviation_weather(
+            40.64, -73.78, airport_code="KJFK", now=1000.0,
+            get=lambda u: [] if "/taf?" in u else raw,
+        )
+        self.assertEqual(res["pireps"][0]["aircraft_type"], "NEWEST_PLAIN")
+        self.assertEqual(res["urgent_reports"], 1)
 
 
 if __name__ == "__main__":

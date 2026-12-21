@@ -4,6 +4,27 @@ All notable user-facing changes to **OverMyHouse (`OverMyHouse-Live`)** are docu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-20
+
+### Added
+- **Built-in AI / MCP Server (`MCP_ENABLED=1`, `POST /mcp`):** Pure-stdlib Streamable HTTP JSON-RPC 2.0 MCP server (zero third-party deps; always off in `DEMO_MODE=1`) for Claude Desktop, Cursor, Claude Code, Hermes, and any MCP client:
+  - **16 Tools (with `outputSchema`):** `get_overhead_flights`, `search_aircraft` (plain-English airline & model search), `get_flight_details` (on-demand route & owner hydration + runway touchdown ETA), `get_watched_flights`, `get_airport_status`, `get_airspace_at_point`, `get_sky_tonight`, `get_radar_snapshot` (pure-stdlib Nocturne ATC 640×640 PNG + `ui_url`), `get_weather_and_alerts`, `get_airport_wait_times`, `get_drive_time`, `get_recent_overhead`, `get_daily_stats`, `get_aviation_weather`, and gated `watch_flight` / `unwatch_flight` (disabled in `READ_ONLY=1`).
+  - **8 Resources + 1 Template:** `overmyhouse://status/summary`, `flights/recent-overhead`, `flights/watched`, `sky/tonight`, `alerts/active`, `radar/latest.png`, `stats/daily`, `overmyhouse://flight/{identifier}`, and **`ui://overmyhouse/radar`** — an interactive **MCP Apps** HTML5 Canvas radar widget rendered inline in compatible chat clients.
+  - **6 Prompts & Live Autocomplete (`completion/complete`):** `pickup_check`, `dropoff_check`, `loud_plane_check`, `sky_briefing`, `rare_traffic_scan`, and `hub_traffic_report`.
+- **In-App "Connect AI (MCP)" Setup Modal:** Shown in **Controls** when `MCP_ENABLED=1`, with live status badges, copyable endpoint URL, one-click client config snippets (Cursor/Claude Desktop, Claude Code, Hermes), and copyable "Try asking" prompts.
+- **24-Hour Overhead Sky Stats (`GET /api/daily-stats` & `get_daily_stats`):** Rolling 24-hour overhead pass records (lowest, fastest, closest, top airlines/models, rare military/heli/private highlights) persisted atomically to `DATA_DIR/daily_stats.json`.
+- **Aviation Forecast & Turbulence Intel (`GET /api/aviation-wx` & `get_aviation_weather`):** Free, keyless `aviationweather.gov` TAF forecasts and nearby Pilot Reports (PIREPs for turbulence, icing, and urgent reports) centered on any world airport.
+
+### Changed
+- **Tail View refresh defaults to `10s` (Gentle)**: the refresh picker still offers `2s` (Fast), `4s` (Balanced) and `10s` (Gentle). Browsers without a saved choice start at `10s`; a saved `2s`/`4s` choice is kept. `DEMO_MODE=1` stays locked to `10s`.
+
+### Fixed
+- **False "Rate-limited · backing off" pill when a fallback ADS-B feed succeeded**: an HTTP 429 from one feed (for example `adsb.lol` reaching its free daily quota) no longer slows the shared poll or shows the rate-limit pill when another feed delivers fresh data on the same poll. The 429'd feed is skipped for 5 minutes and retried afterwards. The pill and backoff now appear only when no feed delivers data because of HTTP 429.
+- **Feed order without an `adsb.lol` key**: when `ADSB_LOL_API_KEY` is not set, `adsb.fi` is tried first and `adsb.lol` stays available as a fallback. With a key, `adsb.lol` stays first.
+
+### Security
+- **MCP Streamable HTTP hardening:** `Host` header allowlist (`localhost`, loopback, RFC1918/private/link-local, Tailscale CGNAT/MagicDNS, `*.local`, `PUBLIC_BASE_URL`, and optional `MCP_ALLOWED_HOSTS`) blocking DNS rebinding (`403`), browser `Origin` same-origin enforcement, constant-time `MCP_TOKEN` / `MCP_TOKEN_FILE` Bearer auth (`hmac.compare_digest`), 16 KB body limit with clean `413` JSON, bounded per-IP rate limiting (`429` + `Retry-After`) with tighter caps on heavy tools, and a strict zero-network CSP on the `ui://overmyhouse/radar` widget iframe.
+
 ## [2.1.0] - 2026-12-20
 
 ### Added
@@ -74,6 +95,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Initial public MIT release of **OverMyHouse (`OverMyHouse-Live`)**: Nocturne ATC flight radar map, Ceiling View projector mode, NWS NEXRAD weather radar, watched-flight airport pickup countdowns, Unraid Community Apps template, and hardened multi-arch (`amd64` + `arm64`) GHCR container with Sigstore provenance & SPDX SBOM attestations.
 
+[3.0.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.0.0
 [2.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.1.0
 [2.0.1]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.0.1
 [2.0.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.0.0

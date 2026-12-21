@@ -222,11 +222,11 @@
     Object.freeze({ s: 4, label: '4s', name: 'Balanced' }),
     Object.freeze({ s: 10, label: '10s', name: 'Gentle' }),
   ]);
-  const TAIL_REFRESH_DEFAULT = 2;
+  const TAIL_REFRESH_DEFAULT = 10;  // Gentle by default; 2s / 4s stay selectable
   const TAIL_REFRESH_DEMO_SEC = 10;
   const TAIL_REFRESH_KEY = 'tailRefreshSec';
 
-  /** Allowed refresh choice (2, 4 or 10); anything else -> 2. In DEMO_MODE, always locked to 10s. */
+  /** Allowed refresh choice (2, 4 or 10); anything else -> 10 (default). In DEMO_MODE, always locked to 10s. */
   function normalizeTailRefresh(v, demoMode) {
     if (demoMode) return TAIL_REFRESH_DEMO_SEC;
     if (v === null || v === undefined || typeof v === 'boolean') return TAIL_REFRESH_DEFAULT;
@@ -236,7 +236,7 @@
     return TAIL_REFRESH_OPTIONS.some((o) => o.s === n) ? n : TAIL_REFRESH_DEFAULT;
   }
 
-  /** Read the persisted choice; storage errors or invalid values fall back to 2 (always 10s in DEMO_MODE). */
+  /** Read the persisted choice; storage errors or invalid values fall back to 10 (always 10s in DEMO_MODE). */
   function loadTailRefresh(storage, demoMode) {
     if (demoMode) return TAIL_REFRESH_DEMO_SEC;
     try {

@@ -11,9 +11,105 @@
 
 **Live demo:** [https://overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com) *(NYC / JFK · read-only)*
 
-*A dark-console flight radar map, ceiling projector view, 3D backyard AR viewer, 3D Tail View chase camera, US FAA Airspace Zones overlay, hyperlocal weather & stargazing gear advisor, live NOAA/NWS & FAA operational alerts, airport TSA security wait times, global live storm radar, ISS/Tiangong/Hubble satellite pass tracker, private-jet owner lookup, airport pickup countdown, and real-time sky observatory — all inside one hardened read-only container, on desktop and mobile.*
+*A dark-console flight radar map, ceiling projector view, 3D backyard AR viewer, 3D Tail View chase camera, US FAA Airspace Zones overlay, hyperlocal weather & stargazing gear advisor, live NOAA/NWS & FAA operational alerts, airport TSA security wait times, global live storm radar, ISS/Tiangong/Hubble satellite pass tracker, private-jet owner lookup, airport pickup countdown, real-time sky observatory, and **built-in AI / MCP server** (16 tools, 8 resources, 6 prompts & interactive MCP Apps radar widget) — all inside one hardened ~50 MB read-only container, on desktop and mobile.*
 
 </div>
+
+---
+
+## 📑 Table of Contents
+
+- [🤖 Highlight: Built-in AI Assistant (MCP Server)](#-highlight-built-in-ai-assistant-mcp-server)
+- [📸 Views at a Glance](#-views-at-a-glance)
+- [💡 Why OverMyHouse? What Makes It Different?](#-why-overmyhouse-what-makes-it-different)
+- [🚀 30-Second Quick Start](#-30-second-quick-start)
+- [✨ Full Feature Breakdown](#-full-feature-breakdown)
+- [⚙️ Configuration & Reference](#-configuration--reference)
+- [🔒 Privacy, Security & Shared Responsibility](#-privacy-security--shared-responsibility)
+- [🌍 Free Data Sources & Good-Citizen Etiquette](#-free-data-sources--good-citizen-etiquette)
+- [⚠️ Disclaimer](#-disclaimer)
+- [🧪 Running Tests Locally](#-running-tests-locally)
+- [🙏 Credit & Attribution](#-credit--attribution)
+- [📜 License & Credits](#-license--credits)
+
+---
+
+## 🤖 Highlight: Built-in AI Assistant (MCP Server)
+
+OverMyHouse v3.0 includes a built-in, zero-dependency **Model Context Protocol (MCP) Streamable HTTP server** at `POST /mcp` — no sidecar container, no cloud broker, and no paid flight API keys. Turn it on with `MCP_ENABLED=1` (opt-in; always off in `DEMO_MODE=1`), then open **Controls → Connect AI (MCP)** in the web UI for your live endpoint URL, one-click client configs, and copy-paste prompts.
+
+![OverMyHouse Connect AI (MCP) setup modal](docs/screenshots/mcp-connect.png)
+
+> **Security note:** Unauthenticated `/mcp` is intended for **localhost, private LAN, or Tailscale** only. Always set `MCP_TOKEN` (or `MCP_TOKEN_FILE`) and `MCP_ALLOWED_HOSTS` for custom reverse-proxy domains, keep `TRUST_PROXY=0` unless behind a trusted proxy, and **never expose unauthenticated `/mcp` directly to the public internet**. Requests enforce `Host` allowlist validation (DNS rebinding protection), browser `Origin` same-origin checks, a 16 KB body limit, and per-IP rate limiting.
+
+### Quick client setup
+
+**Cursor / Claude Desktop (`mcp.json`):**
+```json
+{
+  "mcpServers": {
+    "overmyhouse": {
+      "url": "http://localhost:8795/mcp",
+      "headers": { "Authorization": "Bearer YOUR_MCP_TOKEN" }
+    }
+  }
+}
+```
+*(Omit `headers` if `MCP_TOKEN` is unset on your private LAN/Tailscale.)*
+
+**Claude Code CLI:**
+```sh
+claude mcp add --transport http overmyhouse http://localhost:8795/mcp \
+  --header "Authorization: Bearer YOUR_MCP_TOKEN"
+```
+
+**Hermes / Generic Streamable HTTP:**
+```json
+{
+  "name": "overmyhouse",
+  "transport": "streamable_http",
+  "url": "http://localhost:8795/mcp"
+}
+```
+
+### What your AI agent gets
+- **16 Tools** (all with `outputSchema`): `get_overhead_flights`, `search_aircraft` (plain-English airline & aircraft model search), `get_flight_details` (on-demand route & owner hydration + runway touchdown ETA), `get_watched_flights`, `get_airport_status`, `get_airspace_at_point`, `get_sky_tonight` (planets, Moon, constellations, meteor showers, ISS/Tiangong/Hubble passes + local viewing conditions), `get_radar_snapshot` (pure-stdlib Nocturne ATC PNG + live UI link + MCP Apps inline widget), `get_weather_and_alerts` (Open-Meteo + stargazing gear + NWS/FAA alerts), `get_airport_wait_times` (live TSA General & PreCheck lanes), `get_drive_time`, `get_recent_overhead`, `get_daily_stats` (24h overhead records & highlights), `get_aviation_weather` (TAF + PIREPs), plus optional `watch_flight` / `unwatch_flight` (automatically hidden & blocked when `READ_ONLY=1`).
+- **8 Resources + 1 Template:** `overmyhouse://status/summary`, `flights/recent-overhead`, `flights/watched`, `sky/tonight`, `alerts/active`, `radar/latest.png`, `stats/daily`, `overmyhouse://flight/{identifier}`, and **`ui://overmyhouse/radar`** (interactive MCP Apps HTML5 Canvas radar widget rendered inline in Claude Desktop, Cursor, and VS Code Copilot).
+- **6 Prompts & Autocomplete (`completion/complete`):** `pickup_check`, `dropoff_check`, `loud_plane_check`, `sky_briefing`, `rare_traffic_scan`, and `hub_traffic_report`, with live callsign and airport code autocomplete.
+
+<details>
+<summary><strong>Try asking — example prompts for your AI assistant</strong></summary>
+
+**Overhead right now**
+
+- `What is flying over my house right now?`
+- `What was that loud plane a few minutes ago? Tell me the airline, aircraft type, altitude and route.`
+- `Show me a radar snapshot of the aircraft within 10 miles.`
+- `How many planes flew over in the last 24 hours, and what was the lowest one?`
+
+**Rare & interesting traffic**
+
+- `Are there any military aircraft, helicopters or private jets nearby right now?`
+- `Show me the most interesting traffic around here with a radar snapshot, including each aircraft's type, altitude and route.`
+- `Are any aircraft squawking an emergency code nearby?`
+
+**Airport runs**
+
+- `What is the current runway flow and weather at my home airport?`
+- `I'm picking someone up at the airport. When should I leave, based on the touchdown ETA and drive time?`
+- `I'm dropping someone off at JFK. What are the TSA and PreCheck wait times?`
+- `Which flights are approaching my home airport right now?`
+
+**Pilot weather & stargazing**
+
+- `What is the TAF and what are the latest pilot reports (PIREPs) for LHR?`
+- `Are there any turbulence or icing reports near JFK?`
+- `Is tonight good for stargazing?`
+- `When is the next visible ISS, Tiangong or Hubble pass tonight?`
+
+The 24-hour sky stats (`get_daily_stats`) are saved to `DATA_DIR/daily_stats.json` about every 2 minutes and on clean shutdown, and reloaded on start, so they survive container restarts when `/data` is a writable volume. In `READ_ONLY` or `DEMO_MODE` they stay in memory only.
+
+</details>
 
 ---
 
@@ -35,7 +131,7 @@
 ![OverMyHouse 3D Backyard View](docs/screenshots/3d-yard.png)
 
 ### 4. Tail View — 3D Chase Camera
-*Follow any selected aircraft from behind (flight details → **Tail View**). Original procedural 3D models for fixed-wing aircraft **and helicopters** (animated rotors), a green telemetry HUD, destination pointer and minimap, day/twilight/night sky, and free 3D buildings and terrain from **OpenFreeMap** and **AWS Terrarium** via **MapLibre GL JS**. Refresh picker **2s** / **4s** / **10s** (locked to **10s** in the public demo). On by default (`TAIL_VIEW_ENABLED=1`); hide it with `TAIL_VIEW_ENABLED=0` or `?tail=0`.*
+*Follow any selected aircraft from behind (flight details → **Tail View**). Original procedural 3D models for fixed-wing aircraft **and helicopters** (animated rotors), a green telemetry HUD, destination pointer and minimap, day/twilight/night sky, and free 3D buildings and terrain from **OpenFreeMap** and **AWS Terrarium** via **MapLibre GL JS**. Refresh picker **2s** / **4s** / **10s**, **10s** by default (locked to **10s** in the public demo). On by default (`TAIL_VIEW_ENABLED=1`); hide it with `TAIL_VIEW_ENABLED=0` or `?tail=0`.*
 
 ![OverMyHouse Tail View behind an aircraft over the New York City area](docs/screenshots/tail-view.png)
 
@@ -54,16 +150,16 @@
 
 ---
 
-## 💡 Why OverMyHouse?
+## 💡 Why OverMyHouse? What Makes It Different?
 
-Most self-hosted flight trackers require an RTL-SDR USB dongle and antenna just to start, and focus strictly on 2D ATC tables. **OverMyHouse (`OverMyHouse-Live`)** is built for your living room, wall/ceiling projector, or backyard phone:
+Most flight trackers either require an RTL-SDR USB dongle and antenna just to start, lock features behind paid subscriptions, or focus strictly on 2D ATC tables. **OverMyHouse (`OverMyHouse-Live`)** is built as a **living-room sky observatory + AI-ready home airspace hub**:
 
-- **Zero hardware needed** — drop in your `HOME_LAT` & `HOME_LON` (plus any 3-letter airport code like `JFK`, `LHR`, `HND`, `BOM`, or `SYD` from 1,150+ built-in world airports) and go. Uses free public ADS-B feeds, or points directly at your own home RTL-SDR receiver (`LOCAL_ADSB_URL`).
-- **Ride behind the plane in 3D Tail View** — a chase camera with 3D fixed-wing and helicopter models over free 3D buildings and terrain, plus **Airspace Zones** on the Map showing US FAA Class B/C/D and special-use airspace.
-- **Planes + Weather + Alerts + Satellites + Cosmos in one place** — track what just flew over your roof, check hyperlocal cloud cover, dew point & stargazing gear tips, see active **NOAA/NWS weather warnings** and **FAA airport ground stops/delays**, catch incoming global rain cells, look up who owns that private jet, catch tonight's visible **ISS / Tiangong / Hubble** passes, and spot bright planets, constellations, and meteor showers.
+- **Zero hardware & zero paid API keys** — drop in your `HOME_LAT` & `HOME_LON` (plus any 3-letter airport code like `JFK`, `LHR`, `HND`, `BOM`, or `SYD` from 1,150+ built-in world airports) and go. Uses free public ADS-B feeds out of the box, or points directly at your own home RTL-SDR receiver (`LOCAL_ADSB_URL`).
+- **Built-in AI / MCP server — no sidecar, no cloud broker** — flip `MCP_ENABLED=1` and connect **Claude Desktop, Cursor, Claude Code, Hermes, or any Streamable HTTP MCP client** directly to your home sky (`16 tools`, `8 resources`, `6 prompts`, `completion/complete` autocomplete, point-in-time radar PNGs, and an **interactive MCP Apps inline radar widget**). Unlike generic flight-API MCP wrappers, OverMyHouse combines **live local radar, 24-hour overhead stats, on-demand route/owner hydration, realistic runway touchdown ETAs, TAF/PIREPs, TSA wait times, NWS/FAA alerts, and real-time astronomy** so AI agents answer directly from your home server instead of guessing or searching the web.
+- **4 visual perspectives in one app** — dark radar **Map** (with **US FAA Airspace Zones** & storm radar), **Ceiling View** (projector-ready zenith dome), **3D Yard** (phone Compass/AR), and **3D Tail View** (chase camera with procedural fixed-wing & animated-rotor helicopter models over free 3D buildings and terrain).
+- **Planes + Weather + Alerts + Satellites + Cosmos in one place** — track what just flew over your roof, check hyperlocal cloud cover, dew point & stargazing gear tips, see active **NOAA/NWS weather warnings** and **FAA airport ground stops/delays**, pull **TAF forecasts & pilot turbulence reports (PIREPs)**, catch incoming global rain cells, look up private jet owners, catch tonight's visible **ISS / Tiangong / Hubble** passes, and spot bright planets, constellations, and meteor showers.
 - **Airport pickup & drop-off co-pilot** — watch a friend's flight (`EK201`, `AA1234`, tail number, or ICAO hex) for a live **"Leave by HH:MM"** countdown combining realistic touchdown ETA, real-time traffic drive time, and baggage buffer — plus live per-terminal **TSA security wait times** (General & PreCheck) for major US hubs (`DFW`, `JFK`, `LGA`, `EWR`, `DCA`, `DTW`, `PDX`, `SLC`) and official security page links for other airports.
-- **Global & metric-friendly** — works anywhere on Earth with one-setting airport lookup, auto-switching Global RainViewer / US NEXRAD weather radar, live **Imperial / Metric** unit switching, and automatic local timezone formatting.
-- **Tiny & hardened** — zero third-party Python dependencies, zero JS build step, self-hosted fonts, ~30 MB RAM, non-root `uid 1000`, `read_only: true`, `cap_drop: [ALL]`, strict CSP, Sigstore build provenance & SBOM attestations, and automatic idle pausing when no browser is open.
+- **Tiny, zero-dependency & security-hardened** — zero third-party Python packages, zero JS build step, self-hosted fonts, ~30–50 MB RAM, non-root `uid 1000`, `read_only: true`, `cap_drop: [ALL]`, strict CSP, Sigstore build provenance & SPDX SBOM attestations, and automatic idle pausing when no browser is open.
 
 ---
 
@@ -87,7 +183,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:latest
+  ghcr.io/jashsanghvi9/overmyhouse-live:3.0.0
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -113,8 +209,9 @@ HOME_LAT=40.7128 HOME_LON=-74.0060 HOME_AIRPORT_CODE=JFK \
 | **Traffic Filters** | Live filter chips (`All`, `<HUB>`, `Heavy`, `Private`, `GA & Heli`, `Military`) synced across all 3 views; watched, selected, and emergency (`7700`/`7600`/`7500`) aircraft always stay visible |
 | **Owner & Route Intel** | Automatic background registered-owner lookup for private jets (`PVT`), helicopters, GA, military (`MIL`), and overhead passes (30-day cache + trustee detection), plus origin→destination routes & plain-English airline/aircraft names |
 | **Pickup, Drop-Off & History** | Server-synced **Watched Flights** with live **"Leave by"** countdowns (TomTom, Home Assistant, or free OSRM drive times), live per-terminal **TSA security wait times** (`DFW`, `JFK`, `LGA`, `EWR`, `DCA`, `DTW`, `PDX`, `SLC` + official page fallback), and rolling 30-min **Recently Overhead (`O`)** pass log |
-| **Tail View** | Chase-camera **Tail View** behind a selected aircraft (flight details → **Tail View**, or `?tail=1` (add `?tail=0` to hide it for one page load)): original procedural 3D models for fixed-wing aircraft **and helicopters** (animated main + tail rotors), green telemetry HUD (callsign, type, altitude, speed, heading, vertical speed, data age), destination pointer & minimap, day/twilight/night sky, 3D buildings and terrain. Refresh picker **2s** (Fast) / **4s** (Balanced) / **10s** (Gentle), remembered in browser `localStorage`. Uses only free, keyless sources: **MapLibre GL JS** (vendored, BSD-3), **OpenFreeMap** vector tiles, and **AWS Open Data Terrarium** elevation tiles. On by default; opt out with `TAIL_VIEW_ENABLED=0`. |
+| **Tail View** | Chase-camera **Tail View** behind a selected aircraft (flight details → **Tail View**, or `?tail=1` (add `?tail=0` to hide it for one page load)): original procedural 3D models for fixed-wing aircraft **and helicopters** (animated main + tail rotors), green telemetry HUD (callsign, type, altitude, speed, heading, vertical speed, data age), destination pointer & minimap, day/twilight/night sky, 3D buildings and terrain. Refresh picker **2s** (Fast) / **4s** (Balanced) / **10s** (Gentle, default), remembered in browser `localStorage`. A saved choice is kept; browsers without one start at **10s**. Uses only free, keyless sources: **MapLibre GL JS** (vendored, BSD-3), **OpenFreeMap** vector tiles, and **AWS Open Data Terrarium** elevation tiles. On by default; opt out with `TAIL_VIEW_ENABLED=0`. |
 | **Airspace Zones** | **Airspace** overlay on the Map: FAA **Class B/C/D**, restricted / prohibited / warning / alert / MOA areas, and long-term national defense **TFR** areas, with plain-English popups (altitude band, hours, agency, rules). Data comes from the free, keyless **FAA ArcGIS** services, fetched and cached **server-side only** (the browser only calls our own `/api/airspace`). US coverage only: outside the US the panel shows a clear "No airspace data for this area (FAA data covers the US only)" state. Informational only, not for navigation. On by default; opt out with `AIRSPACE_ENABLED=0`. |
+| **Built-in AI / MCP** | Opt-in (`MCP_ENABLED=1`) stdlib-only **Streamable HTTP MCP server** at `POST /mcp` with **16 tools** (live flights, 24h sky stats, on-demand hydrated details, airport status, TAF/PIREPs, TSA wait times, weather & stargazing gear, NWS/FAA alerts, Sky Tonight, radar PNG snapshots, and gated `watch_flight`/`unwatch_flight`), **8 resources** (including `ui://overmyhouse/radar` interactive **MCP Apps** inline radar widget), **6 prompts**, `completion/complete` autocomplete, and an in-app **Connect AI (MCP)** copy-paste modal. Always off in `DEMO_MODE=1`. |
 | **Kiosk & PWA** | Installable PWA, Screen Wake Lock, ±3 px OLED anti-burn-in shift, `?flip=x/y/xy` projector mirroring, and `READ_ONLY=1` lock mode |
 
 ---
@@ -149,6 +246,9 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `DEMO_MODE` | `0` | Set to `1` (alongside `READ_ONLY=1`) on public demo instances to show the accessible welcome `<dialog>`, persistent `Demo · NYC · read-only` corner pill, and `"Disabled in demo"` hints. Off by default for self-hosters. |
 | `PUBLIC_BASE_URL` | — | Optional public origin (e.g. `https://example.com`) used for `og:url`, `og:image`, and same-origin checks. **Behind an HTTPS proxy, set `PUBLIC_BASE_URL`, otherwise `og:url`/`og:image` use `http://`.** Ignores request headers when set. |
 | `TRUST_PROXY` | `0` | Set to `1` only if you want `og:url` / `og:image` and the same-origin write check to accept `X-Forwarded-Host` and `X-Forwarded-Proto` from a trusted reverse proxy when `PUBLIC_BASE_URL` is unset. Off by default so forged forwarded headers are ignored. |
+| `MCP_ENABLED` | `0` | Opt-in (`1`) to enable the built-in Streamable HTTP MCP server at `POST /mcp` (always off in `DEMO_MODE=1`). |
+| `MCP_TOKEN` *(or `_FILE`)* | — | Optional Bearer token required on `POST /mcp` (`Authorization: Bearer <token>`). Always set when exposing `/mcp` behind a reverse proxy. Also accepts `MCP_TOKEN_FILE`. |
+| `MCP_ALLOWED_HOSTS` | — | Optional comma-separated custom hostnames (e.g. `flights.example.com`) allowed in the `Host` header on `/mcp` in addition to `localhost`, loopback, RFC1918 LAN IPs, Tailscale CGNAT/MagicDNS, `*.local`, and `PUBLIC_BASE_URL`. |
 | `SSE_MAX_CLIENTS` | `16` | Maximum simultaneous `/api/events` SSE browser streams accepted by the server. |
 | `HA_PUSH`, `HA_URL`, `HA_TOKEN` *(or `_FILE`)* | off (`0`) | Optional: push watched flight state to Home Assistant `sensor.watched_flight_status`. `HA_TOKEN_FILE` also accepted. |
 | `*_FILE` (Docker secrets) | — | Optional file path (e.g. `/run/secrets/<name>`) for any secret env var (`ADSB_LOL_API_KEY_FILE`, `HA_TOKEN_FILE`, `DRIVE_TOMTOM_KEY_FILE`, `DRIVE_HA_TOKEN_FILE`). If both `NAME` and `NAME_FILE` are set, `NAME_FILE` wins and values are never logged. |
@@ -221,12 +321,19 @@ Open **Controls → Drive time source** in the UI to pick a source once (saved i
 
 ---
 
-## 🔒 Privacy, Security & Good-Citizen Etiquette
+## 🔒 Privacy, Security & Shared Responsibility
 
-- **Privacy:** Your home coordinates stay on your server, except for map and radar tiles your browser loads and the optional drive-time feature. OverMyHouse has no telemetry or analytics and never sends anything to its creator. To show nearby flights and weather, it asks public data providers (such as adsb.lol and aviationweather.gov) for data around your general area (rounded to about 10 km). Distance, bearing, and overhead calculations always use your exact local coordinates.
-- **Designed for private self-hosting** (LAN, Tailscale/VPN, or behind an authenticated reverse proxy such as Authelia, Authentik, or Cloudflare Access). All frontend asset and API URLs are relative, so hosting under a reverse-proxy sub-path (e.g. `https://host/flights/` with Traefik `StripPrefix` or Nginx `location /flights/`) works out of the box — redirect the bare path without a trailing slash (`/flights` → `/flights/`, e.g. Nginx `location = /flights { return 301 /flights/; }` or Traefik `RedirectRegex`) so relative URLs resolve cleanly. Note that `og:url`/`og:image` link previews still use the origin root (`PUBLIC_BASE_URL` accepts `scheme://host[:port]`). Want to host a hardened, stateless public demo like [overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com)? See **[Running a Public Demo (`docs/public-demo.md`)](docs/public-demo.md)**.
-- **Verified supply chain & disclosure:** Published GHCR images include Sigstore build provenance and SPDX SBOM attestations — see [`SECURITY.md`](SECURITY.md) for `gh attestation verify` commands and vulnerability reporting, [`CHANGELOG.md`](CHANGELOG.md) for release history, and [`ROADMAP.md`](ROADMAP.md) for upcoming features.
-- **Respect community aviation feeds & ODbL attribution:** OverMyHouse queries free community-run services (`adsb.lol` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/), `adsb.fi`, `airplanes.live`, `adsbdb.com`, `hexdb.io`, `aviationweather.gov`, `celestrak.org`, OpenStreetMap, RainViewer, Iowa Environmental Mesonet). It uses a gentle 10 s shared poll across all open tabs (with 30 fps client dead-reckoning), backs off on HTTP 429, pauses automatically when idle, and caches routes (6 h), satellite orbital elements (12 h), and aircraft owners (30 d). If you run 24/7, set `ADSB_LOL_API_KEY` (free feeder/ad-hoc key) or point `LOCAL_ADSB_URL` at your own RTL-SDR receiver.
+### What OverMyHouse takes care of
+- **Zero-dependency hardened container:** Non-root `uid 1000`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, strict 100 MB memory budget, and verified Sigstore build provenance & SPDX SBOM attestations on every GHCR image (see [`SECURITY.md`](SECURITY.md)).
+- **Privacy by default:** Your home coordinates stay on your server (except for map/radar tiles your browser loads and optional drive time). Zero telemetry, zero cookies, zero analytics; public ADS-B and weather lookups are rounded to ~10 km.
+- **Browser & write safety:** Strict Content-Security-Policy (`default-src 'none'`), write-only `0600` credentials (never echoed back by any endpoint), `READ_ONLY=1` / `DEMO_MODE=1` write lockouts, and `TRUST_PROXY=0` strict default so forged forwarded headers are ignored.
+- **MCP server defenses:** `Host` header allowlist (DNS rebinding protection), browser `Origin` same-origin validation, constant-time `MCP_TOKEN` Bearer auth (`hmac.compare_digest`), 16 KB body cap with clean `413` JSON, bounded per-IP rate limiting (`429` + `Retry-After`) with tighter caps on CPU/upstream-heavy tools, and a zero-network strict CSP on the inline MCP Apps radar iframe (`ui://overmyhouse/radar`).
+
+### Shared responsibility (what self-hosters should do)
+- **Keep it private:** OverMyHouse is designed for **localhost, private LAN, Tailscale/VPN, or behind an authenticated reverse proxy** (Authelia, Authentik, Cloudflare Access). All frontend URLs are relative so reverse-proxy sub-paths (e.g. `/flights/`) work out of the box (redirect bare `/flights` → `/flights/`).
+- **Never expose unauthenticated `/mcp` to the public internet:** Unauthenticated `/mcp` is strictly for localhost, LAN, or Tailscale. Behind a reverse proxy, always set `MCP_TOKEN` (or `MCP_TOKEN_FILE`) and `MCP_ALLOWED_HOSTS` (or `PUBLIC_BASE_URL`), and enable `TRUST_PROXY=1` only when your proxy strips and overwrites forwarded headers.
+- **Public demos:** Want to host a hardened, stateless public demo like [overmyhouse.jashsanghvi.com](https://overmyhouse.jashsanghvi.com)? Set `DEMO_MODE=1` and `READ_ONLY=1` (which automatically forces `/mcp` off, locks Tail View to 10s, and bounds airspace queries) — see **[Running a Public Demo (`docs/public-demo.md`)](docs/public-demo.md)**.
+- **Release history & roadmap:** See [`CHANGELOG.md`](CHANGELOG.md) and [`ROADMAP.md`](ROADMAP.md).
 
 
 ## 🌍 Free Data Sources & Good-Citizen Etiquette
@@ -237,11 +344,11 @@ OverMyHouse runs entirely on **free, keyless** data and map sources. No paid API
 
 | Source | Used for | Attribution / license | Fair use |
 | :--- | :--- | :--- | :--- |
-| [adsb.lol](https://adsb.lol) | Live aircraft positions (primary community feed) | ODbL 1.0 | One shared server-side poll (default 10 s) for all open tabs; backs off on HTTP 429; pauses when idle. A free feeder/ad-hoc key can be set with `ADSB_LOL_API_KEY`. |
-| [adsb.fi](https://adsb.fi) | Live aircraft positions (fallback feed) | Per adsb.fi terms; personal / non-commercial use | Only used when the primary feed fails; same shared poll and backoff. |
+| [adsb.lol](https://adsb.lol) | Live aircraft positions (primary community feed when `ADSB_LOL_API_KEY` is set; otherwise a fallback) | ODbL 1.0 | One shared server-side poll (default 10 s) for all open tabs; backs off on HTTP 429; pauses when idle. A free feeder/ad-hoc key can be set with `ADSB_LOL_API_KEY`. |
+| [adsb.fi](https://adsb.fi) | Live aircraft positions (first feed when no `ADSB_LOL_API_KEY` is set; otherwise a fallback) | Per adsb.fi terms; personal / non-commercial use | Without an `adsb.lol` key, adsb.fi is tried first so fresh starts don't use up adsb.lol's free per-IP daily quota. A feed that answers HTTP 429 is skipped for 5 minutes while the others serve; the shared poll backs off only when no feed delivers data. |
 | [adsbdb.com](https://www.adsbdb.com) | Routes and aircraft registry lookups | Free community API | Cached (routes 6 h, owners 30 days); 429 backs off 15 / 10 min. |
 | [hexdb.io](https://hexdb.io) | Aircraft registry fallback lookups | Free community API | Cached (owners 30 days); 429 backs off 10 min. |
-| [aviationweather.gov](https://aviationweather.gov) (NOAA/NWS) | Airport METAR weather | US Government public data | Cached ~10 min per station. |
+| [aviationweather.gov](https://aviationweather.gov) (NOAA/NWS) | Airport METARs, TAF forecasts & nearby pilot reports (PIREPs) | US Government public data | Cached ~10 min per station/region with stale fallback and backoff. |
 | [Open-Meteo](https://open-meteo.com) | Hyperlocal weather, cloud layers, dew point & stargazing conditions | Free for non-commercial use (CC BY 4.0) | Cached 10 min per location with 60 min stale fallback. |
 | [api.weather.gov](https://www.weather.gov/documentation/services-web-api) (NOAA/NWS) | Active US weather watches, warnings & advisories | US Government public data | Cached 3 min; automatically skipped outside US coverage. |
 | [FAA NAS Status](https://nasstatus.faa.gov) | Live US airport Ground Stops, Ground Delays & closures | US Government public data | Cached 3 min; shared national XML snapshot. |
@@ -259,7 +366,7 @@ OverMyHouse runs entirely on **free, keyless** data and map sources. No paid API
 
 - **Idle pausing:** polling pauses when no browser is watching and when the tab is hidden, so an unattended display does not keep hitting community feeds.
 - **Caching:** slow-changing data is cached from 12 h to 30 days (satellite elements 12 h, routes 6 h, airspace tiles 24 h, aircraft owners 30 days), and caches persist to disk across restarts.
-- **429 backoff:** HTTP 429 and feed errors slow the shared poll and pause route/owner lookups for 10–15 minutes instead of retrying in a loop.
+- **429 backoff & MCP rate limiting:** HTTP 429 and feed errors slow the shared poll and pause route/owner lookups for 10–15 minutes instead of retrying in a loop, and per-IP rate limiting on `POST /mcp` (60/min general, 12/min heavy) prevents runaway AI agent loops from hammering upstream community feeds.
 - **Demo lock:** in `DEMO_MODE=1`, Tail View is locked to a 10 s refresh, `/api/tail-lease` returns 403, and demo airspace requests are bounded to the demo area, so visitors cannot make the public demo poll faster.
 - **Run your own receiver:** if you run OverMyHouse 24/7, point `LOCAL_ADSB_URL` at your own RTL-SDR receiver (readsb / tar1090 / ultrafeeder / piaware) and keep the default conservative poll interval rather than lowering it.
 
@@ -302,6 +409,7 @@ python3 tests/routes.test.py
 python3 tests/server.test.py
 python3 tests/airspace.test.py
 python3 tests/weather_alerts.test.py
+python3 tests/mcp.test.py
 ```
 
 ---

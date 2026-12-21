@@ -701,9 +701,9 @@ window.CockpitView = (() => {
     drawMinimap(pose);
   }
 
-  // Tail View refresh-rate picker: 2 s (Fast, default) / 4 s (Balanced) / 10 s (Gentle), persisted in
+  // Tail View refresh-rate picker: 2 s (Fast) / 4 s (Balanced) / 10 s (Gentle, default), persisted in
   // localStorage. The choice is sent with every lease heartbeat as interval_s.
-  let refreshSec = 2;
+  let refreshSec = 10;
   let refreshPickerEl = null;
 
   function hudApi() {
@@ -717,7 +717,7 @@ window.CockpitView = (() => {
       refreshSec = H && typeof H.TAIL_REFRESH_DEMO_SEC === 'number' ? H.TAIL_REFRESH_DEMO_SEC : 10;
       return refreshSec;
     }
-    refreshSec = H && typeof H.loadTailRefresh === 'function' ? H.loadTailRefresh(null, false) : 2;
+    refreshSec = H && typeof H.loadTailRefresh === 'function' ? H.loadTailRefresh(null, false) : 10;
     return refreshSec;
   }
 
@@ -744,7 +744,7 @@ window.CockpitView = (() => {
       return;
     }
     const H = hudApi();
-    const n = H && typeof H.saveTailRefresh === 'function' ? H.saveTailRefresh(null, v, false) : 2;
+    const n = H && typeof H.saveTailRefresh === 'function' ? H.saveTailRefresh(null, v, false) : 10;
     const changed = n !== refreshSec;
     refreshSec = n;
     syncRefreshPicker();

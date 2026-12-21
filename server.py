@@ -4,7 +4,7 @@ try:
     import fcntl as _fcntl
 except ImportError:
     _fcntl = None
-import airspace as airspace_lib, airport_wait as airport_wait_lib, dfw_flow, http_pool, owners as owners_lib, routes as routes_lib, satellites as satellites_lib, weather_alerts as weather_alerts_lib
+import airspace as airspace_lib, airport_wait as airport_wait_lib, dfw_flow, http_pool, mcp_server as mcp_lib, owners as owners_lib, routes as routes_lib, satellites as satellites_lib, weather_alerts as weather_alerts_lib
 from collections import deque
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -238,8 +238,16 @@ DEMO_MODE = os.environ.get("DEMO_MODE", "0").strip().lower() in ("1", "true", "y
 # and /api/tail-lease stays hard-blocked). Keep backwards-compatible opt-out via TAIL_VIEW_ENABLED=0 / AIRSPACE_ENABLED=0.
 TAIL_VIEW_ENABLED = _env_flag_default_on("TAIL_VIEW_ENABLED")
 AIRSPACE_ENABLED = _env_flag_default_on("AIRSPACE_ENABLED")
+# Experimental built-in MCP endpoint (POST /mcp): opt-in via MCP_ENABLED=1, always off in DEMO_MODE.
+MCP_ENABLED = os.environ.get("MCP_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+MCP_TOKEN = read_secret_env("MCP_TOKEN")
 DEMO_AIRSPACE_RADIUS_DEG = 3.0
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes")
+MCP_ALLOWED_HOSTS = mcp_lib.parse_allowed_hosts(os.environ.get("MCP_ALLOWED_HOSTS", ""))
+MCP_RATE_LIMITER = mcp_lib.McpRateLimiter(
+    max_per_min=int(os.environ.get("MCP_RATE_LIMIT_PER_MIN", str(mcp_lib.DEFAULT_RATE_LIMIT_PER_MIN)) or mcp_lib.DEFAULT_RATE_LIMIT_PER_MIN),
+    heavy_max_per_min=int(os.environ.get("MCP_HEAVY_RATE_LIMIT_PER_MIN", str(mcp_lib.DEFAULT_HEAVY_RATE_LIMIT_PER_MIN)) or mcp_lib.DEFAULT_HEAVY_RATE_LIMIT_PER_MIN),
+)
 
 
 def tail_view_enabled():
@@ -250,6 +258,11 @@ def tail_view_enabled():
 def airspace_enabled():
     """Return True when Airspace Zones is enabled (ON by default; opt out with AIRSPACE_ENABLED=0)."""
     return bool(AIRSPACE_ENABLED)
+
+
+def mcp_enabled():
+    """Return True when the experimental /mcp endpoint is enabled (opt-in; always off in DEMO_MODE)."""
+    return bool(MCP_ENABLED and not DEMO_MODE)
 
 
 def clip_demo_airspace_bbox(bbox):
@@ -302,7 +315,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/1.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/3.0.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -434,6 +447,22 @@ SOURCES = [
      {"callsign": "{b}/callsign/{v}", "hex": "{b}/hex/{v}", "reg": "{b}/reg/{v}"}),
 ]
 
+
+def order_sources(sources, lol_api_key):
+    """Public feed priority. With an adsb.lol API key, adsb.lol stays first. Without a key, adsb.fi goes
+    first so fresh starts do not burn adsb.lol's free per-IP daily quota; adsb.lol stays available as a
+    fallback. Relative order of the other feeds is preserved."""
+    srcs = list(sources)
+    if lol_api_key:
+        return srcs
+    fi = [x for x in srcs if x[0] == "adsb.fi"]
+    return fi + [x for x in srcs if x[0] != "adsb.fi"]
+
+
+SOURCES = order_sources(SOURCES, ADSB_LOL_API_KEY)
+FEED_429_COOLDOWN_SEC = 300.0   # a feed that answered HTTP 429 is skipped this long (then retried)
+feed_cooldown_until = {}       # feed name -> time until which it is skipped after an HTTP 429
+
 lock = threading.RLock()
 fetch_lock = threading.Lock()
 poll_event = threading.Event()
@@ -453,6 +482,11 @@ sdr_stats = {
 }
 trails = {}          # hex -> deque[(lat, lon, t)]
 overhead_log = []    # recent overhead passes within OVERHEAD_RADIUS_MI (newest/updated tracked in place)
+daily_passes = []    # rolling 24h compact overhead pass log for daily stats (max 500 entries)
+DAILY_STATS_TTL_SEC = 86400.0
+DAILY_STATS_MAX = 500
+daily_stats_dirty = False
+daily_stats_saved_at = 0.0
 lookups = {}         # watch id -> {"t": float, "ac": raw or None}
 sticky = 0
 poll_now = POLL_BASE_SEC   # current shared poll interval; backs off to 5-10 s on 429 or errors
@@ -705,8 +739,13 @@ def fetch_area():
             log(f"feed {err}; falling back to public feeds")
     q_lat, q_lon = external_query_coords()
     nm = external_fetch_nm()
-    for i in range(len(SOURCES)):
-        idx = (sticky + i) % len(SOURCES)
+    order = [(sticky + i) % len(SOURCES) for i in range(len(SOURCES))]
+    t_now = time.time()
+    ready = [idx for idx in order if feed_cooldown_until.get(SOURCES[idx][0], 0.0) <= t_now]
+    cooling = [idx for idx in order if idx not in ready]
+    saw_429 = bool(cooling)   # a feed skipped on its 429 cooldown counts as rate-limited for this poll
+    # Feeds on a 429 cooldown are skipped; only if every ready feed fails are they tried as a last resort.
+    for idx in ready + cooling:
         name, base, key, point, _ = SOURCES[idx]
         try:
             data = http_json(point(base, f"{q_lat:.1f}", f"{q_lon:.1f}", nm))
@@ -714,12 +753,17 @@ def fetch_area():
             if not isinstance(lst, list):
                 raise ValueError("unexpected reply")
             sticky = idx
+            feed_cooldown_until.pop(name, None)
+            # Success: a 429 from another feed on this poll does NOT mark the poll rate-limited.
             return name, lst
         except Exception as e:  # try next feed
             if isinstance(e, urllib.error.HTTPError) and e.code == 429:
-                limited_flag = True
+                saw_429 = True
+                feed_cooldown_until[name] = time.time() + FEED_429_COOLDOWN_SEC
             err = f"{name}: {type(e).__name__}" + (f" {e.code}" if isinstance(e, urllib.error.HTTPError) else "")
             log(f"feed {err}")
+    # No feed delivered data: only now does a 429 make the poll count as rate-limited.
+    limited_flag = saw_429
     raise RuntimeError(err or "no sources")
 
 
@@ -1277,6 +1321,184 @@ def record_overhead(ac, now):
                 "first_at": now, "closest_at": now, "last_at": now,
             })
     overhead_log[:] = [p for p in overhead_log if now - p["last_at"] <= OVERHEAD_TTL_SEC][-OVERHEAD_MAX:]
+    _record_daily_passes(overhead_log, now)
+
+
+def _daily_stats_path():
+    return DATA_DIR / "daily_stats.json"
+
+
+def load_daily_stats():
+    """Load rolling 24h overhead passes from DATA_DIR/daily_stats.json (best-effort)."""
+    now = time.time()
+    try:
+        p = _daily_stats_path()
+        if not p.is_file():
+            return
+        raw = json.loads(p.read_text("utf-8"))
+        if isinstance(raw, list):
+            kept = [x for x in raw if isinstance(x, dict) and now - float(x.get("last_at", 0)) <= DAILY_STATS_TTL_SEC]
+            with lock:
+                daily_passes[:] = kept[-DAILY_STATS_MAX:]
+    except Exception:
+        pass
+
+
+def save_daily_stats():
+    """Persist rolling 24h overhead passes atomically to DATA_DIR/daily_stats.json."""
+    global daily_stats_dirty, daily_stats_saved_at
+    if READ_ONLY or DEMO_MODE:
+        return
+    with lock:
+        snap = [dict(d) for d in daily_passes[-DAILY_STATS_MAX:]]
+    try:
+        atomic_write_json(_daily_stats_path(), snap)
+        with lock:
+            daily_stats_dirty = False
+            daily_stats_saved_at = time.time()
+    except OSError:
+        pass
+
+
+def _record_daily_passes(passes, now):
+    """Mirror deduplicated overhead passes into the rolling 24h daily_passes ring. Caller holds lock."""
+    global daily_stats_dirty, daily_stats_saved_at
+    for p in passes:
+        hx = p.get("hex") or ""
+        if not hx:
+            continue
+        existing = None
+        for d in reversed(daily_passes):
+            if d.get("hex") == hx and abs(float(d.get("first_at", 0)) - float(p.get("first_at", 0))) <= 300:
+                existing = d
+                break
+        if existing is not None:
+            changed = False
+            for k in ("callsign", "reg", "type", "kind", "mil", "biz", "landing_dfw"):
+                if p.get(k) and existing.get(k) != p.get(k):
+                    existing[k] = p[k]
+                    changed = True
+            if float(p.get("min_d_mi", 99)) < float(existing.get("min_d_mi", 99)):
+                existing["min_d_mi"] = p["min_d_mi"]
+                existing["alt"] = p.get("alt")
+                existing["gs"] = p.get("gs")
+                existing["closest_at"] = p.get("closest_at", now)
+                changed = True
+            if int(p.get("max_el_deg") or 0) > int(existing.get("max_el_deg") or 0):
+                existing["max_el_deg"] = p["max_el_deg"]
+                changed = True
+            existing["last_at"] = p.get("last_at", now)
+            if changed:
+                daily_stats_dirty = True
+        else:
+            daily_passes.append({
+                "hex": hx,
+                "callsign": p.get("callsign") or "",
+                "reg": p.get("reg") or "",
+                "type": p.get("type") or "",
+                "kind": p.get("kind") or "jet",
+                "mil": bool(p.get("mil")),
+                "biz": bool(p.get("biz")),
+                "landing_dfw": bool(p.get("landing_dfw")),
+                "min_d_mi": p.get("min_d_mi"),
+                "max_el_deg": p.get("max_el_deg"),
+                "alt": p.get("alt"),
+                "gs": p.get("gs"),
+                "first_at": p.get("first_at", now),
+                "closest_at": p.get("closest_at", now),
+                "last_at": p.get("last_at", now),
+            })
+            daily_stats_dirty = True
+    daily_passes[:] = [d for d in daily_passes if now - float(d.get("last_at", 0)) <= DAILY_STATS_TTL_SEC][-DAILY_STATS_MAX:]
+    if daily_stats_dirty and not (READ_ONLY or DEMO_MODE) and now - daily_stats_saved_at >= 120.0:
+        daily_stats_saved_at = now
+        threading.Thread(target=save_daily_stats, daemon=True).start()
+
+
+def build_daily_stats(hours=24, now=None):
+    """Aggregate rolling 24h overhead pass statistics & highlights."""
+    now = time.time() if now is None else now
+    hrs = max(1, min(24, int(hours or 24)))
+    cutoff = now - hrs * 3600.0
+    with lock:
+        items = [dict(d) for d in daily_passes if float(d.get("last_at", 0)) >= cutoff]
+
+    unique_hexes = {d["hex"] for d in items if d.get("hex")}
+    by_kind = {"commercial": 0, "private": 0, "military": 0, "helicopter": 0, "ga": 0}
+    airlines = {}
+    models = {}
+    notable = []
+
+    def _brief(d):
+        cs = d.get("callsign") or d.get("reg") or d.get("hex")
+        own = resolve_owner(d["hex"], auto=False) if d.get("hex") else None
+        return {
+            "hex": d.get("hex"),
+            "callsign": cs,
+            "reg": d.get("reg") or "",
+            "type": d.get("type") or "",
+            "airline": mcp_lib.airline_name(d.get("callsign") or "") or None,
+            "model": mcp_lib.aircraft_model_name(d.get("type") or "") or None,
+            "owner": (own.get("short") or own.get("name")) if isinstance(own, dict) else None,
+            "alt_ft": d.get("alt"),
+            "gs_kt": d.get("gs"),
+            "min_distance_mi": round(float(d["min_d_mi"]), 2) if d.get("min_d_mi") is not None else None,
+            "max_elevation_deg": d.get("max_el_deg"),
+            "mil": bool(d.get("mil")),
+            "biz": bool(d.get("biz")),
+            "kind": d.get("kind") or "jet",
+            "at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(d.get("closest_at") or now))),
+        }
+
+    for d in items:
+        k = d.get("kind") or "jet"
+        if d.get("mil"):
+            by_kind["military"] += 1
+        elif k == "heli":
+            by_kind["helicopter"] += 1
+        elif d.get("biz"):
+            by_kind["private"] += 1
+        elif k == "ga":
+            by_kind["ga"] += 1
+        else:
+            by_kind["commercial"] += 1
+
+        al = mcp_lib.airline_name(d.get("callsign") or "")
+        if al:
+            airlines[al] = airlines.get(al, 0) + 1
+        mdl = mcp_lib.aircraft_model_name(d.get("type") or "") or (d.get("type") or "")
+        if mdl:
+            models[mdl] = models.get(mdl, 0) + 1
+        if d.get("mil") or k == "heli" or d.get("biz"):
+            notable.append(_brief(d))
+
+    with_alt = [d for d in items if d.get("alt") is not None]
+    with_gs = [d for d in items if d.get("gs") is not None]
+    with_dist = [d for d in items if d.get("min_d_mi") is not None]
+
+    lowest = _brief(min(with_alt, key=lambda d: d["alt"])) if with_alt else None
+    highest = _brief(max(with_alt, key=lambda d: d["alt"])) if with_alt else None
+    fastest = _brief(max(with_gs, key=lambda d: d["gs"])) if with_gs else None
+    closest = _brief(min(with_dist, key=lambda d: float(d["min_d_mi"]))) if with_dist else None
+
+    top_airlines = [{"airline": k, "passes": v} for k, v in sorted(airlines.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
+    top_models = [{"model": k, "passes": v} for k, v in sorted(models.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
+
+    return {
+        "window_hours": hrs,
+        "radius_mi": OVERHEAD_RADIUS_MI,
+        "total_passes": len(items),
+        "unique_aircraft": len(unique_hexes),
+        "by_category": by_kind,
+        "lowest_pass": lowest,
+        "highest_pass": highest,
+        "fastest_pass": fastest,
+        "closest_pass": closest,
+        "top_airlines": top_airlines,
+        "top_models": top_models,
+        "notable_passes": notable[-10:][::-1],
+        "updated_at": round(now),
+    }
 
 
 def recent_overhead_public(ac, watched_hexes, now):
@@ -1445,21 +1667,15 @@ def refresh(force=False):
             cache["t"] = done_t
             if fetched_ok:
                 cache.update(source=src, ok=True, aircraft=ac, error=None)
-                if limited_flag:
-                    ok_streak = 0
-                    feed_rate_limited = True
-                    new = min(POLL_MAX_SEC, max(5.0, poll_now * 1.5))
-                    if new != poll_now:
-                        log(f"rate limited by a feed (429): slowing shared poll {poll_now:.1f}s -> {new:.1f}s")
-                        poll_now = new
-                else:
-                    ok_streak += 1
-                    if poll_now > POLL_BASE_SEC and ok_streak >= 5:
-                        new = max(POLL_BASE_SEC, poll_now - 1.0)
-                        log(f"feeds healthy: speeding shared poll {poll_now:.1f}s -> {new:.1f}s")
-                        poll_now, ok_streak = new, 0
-                        if poll_now <= POLL_BASE_SEC:
-                            feed_rate_limited = False
+                # A 429 from one feed that a fallback covered is not a rate-limited poll: the 429'd feed is
+                # on cooldown and fresh data arrived, so the shared poll keeps its normal interval.
+                ok_streak += 1
+                if poll_now > POLL_BASE_SEC and ok_streak >= 5:
+                    new = max(POLL_BASE_SEC, poll_now - 1.0)
+                    log(f"feeds healthy: speeding shared poll {poll_now:.1f}s -> {new:.1f}s")
+                    poll_now, ok_streak = new, 0
+                    if poll_now <= POLL_BASE_SEC:
+                        feed_rate_limited = False
                 if poll_now <= POLL_BASE_SEC:
                     feed_rate_limited = False
             else:
@@ -1693,6 +1909,116 @@ def build_track(hx):
         "route_pts": route_pts if len(route_pts) >= 2 else [],
         "owner": owner,
     }
+
+
+def hydrate_flight_for_mcp(hx, callsign, reg, lat, lon, timeout_s=2.5):
+    """Best-effort, time-bounded synchronous route & owner lookup for MCP get_flight_details.
+
+    Only performs network lookups when the entry is a cache miss, populates the shared
+    route/owner caches on success, and never blocks longer than timeout_s.
+    """
+    hx_ok = owners_lib.valid_hex(hx)
+    keys = routes_lib.lookup_keys(callsign, reg)
+    need_route = bool(keys) and all(cached_route(k) == "miss" for k in keys)
+    need_owner = bool(hx_ok) and cached_owner(hx_ok) == "miss"
+    if not need_route and not need_owner:
+        return False
+
+    q_lat, q_lon = (lat, lon) if (lat is not None and lon is not None) else external_query_coords()
+    done = {"route": False, "owner": False}
+    threads = []
+
+    if need_route:
+        def _do_route():
+            cs = keys[0]
+            try:
+                if fetch_routeset([(cs, q_lat, q_lon)]):
+                    done["route"] = cached_route(cs) not in ("miss", None)
+                    return
+                data = fetch_vrs(cs, q_lat, q_lon)
+                if data is None:
+                    data = fetch_adsbdb(cs, q_lat, q_lon)
+                remember_route(cs, data)
+                done["route"] = data is not None
+            except Exception:
+                pass
+        t_rt = threading.Thread(target=_do_route, daemon=True)
+        t_rt.start()
+        threads.append(t_rt)
+
+    if need_owner:
+        def _do_owner():
+            try:
+                rec, cacheable = fetch_owner(hx_ok)
+                if cacheable:
+                    remember_owner(hx_ok, rec)
+                done["owner"] = rec is not None
+            except Exception:
+                pass
+        t_ow = threading.Thread(target=_do_owner, daemon=True)
+        t_ow.start()
+        threads.append(t_ow)
+
+    deadline = time.monotonic() + max(0.2, float(timeout_s))
+    for t in threads:
+        rem = deadline - time.monotonic()
+        if rem > 0:
+            t.join(timeout=rem)
+    return bool(done["route"] or done["owner"])
+
+
+def mcp_watch_flight(identifier, label=""):
+    """Add or update a watched flight from MCP watch_flight (blocked in READ_ONLY/DEMO_MODE)."""
+    if READ_ONLY or DEMO_MODE:
+        raise PermissionError("Write tools are disabled (READ_ONLY or DEMO_MODE is active).")
+    q = norm_query(str(identifier or ""))
+    lbl = re.sub(r"[<>]", "", str(label or "").strip())[:40]
+    if not re.fullmatch(r"[A-Z0-9]{2,12}", q):
+        raise ValueError("Enter a flight number like AA1234 or AAL1234, a tail number, or a 6-character ICAO hex.")
+    with watch_lock:
+        items = load_watch()
+        existing = [i for i in items if i["query"] != q]
+        if len(existing) >= 20:
+            raise ValueError("Watch list is full (20).")
+        item = {"id": uuid.uuid4().hex[:8], "query": q, "label": lbl, "added": int(time.time())}
+        items = existing + [item]
+        save_watch(items)
+    global force_refresh, last_activity
+    last_activity = time.time()
+    with lock:
+        force_refresh = True
+    poll_done.clear()
+    poll_event.set()
+    poll_done.wait(timeout=1.5)
+    return item, items
+
+
+def mcp_unwatch_flight(identifier):
+    """Remove watched flight(s) matching id, query, or label from MCP unwatch_flight."""
+    if READ_ONLY or DEMO_MODE:
+        raise PermissionError("Write tools are disabled (READ_ONLY or DEMO_MODE is active).")
+    raw = str(identifier or "").strip()
+    if not raw:
+        raise ValueError("identifier must be a non-empty string")
+    q_norm = norm_query(raw)
+    low = raw.lower()
+    with watch_lock:
+        items = load_watch()
+        kept, removed = [], []
+        for it in items:
+            if (
+                it.get("id", "").lower() == low
+                or it.get("query", "").upper() == q_norm
+                or (it.get("label") and it["label"].strip().lower() == low)
+            ):
+                removed.append(it)
+            else:
+                kept.append(it)
+        if removed:
+            save_watch(kept)
+    if removed:
+        notify_state()
+    return removed, kept
 
 
 def fetch_routeset(planes):
@@ -2178,6 +2504,8 @@ def build_meta():
         "demo_mode": DEMO_MODE,
         "tail_view_enabled": tail_view_enabled(),
         "airspace_enabled": airspace_enabled(),
+        "mcp_enabled": mcp_enabled(),
+        "mcp_token_set": bool(MCP_TOKEN),
         "units": UNITS,
         "radar_default": RADAR_DEFAULT,
         "airports": {k: {"lat": v[0], "lon": v[1], "name": v[2]} for k, v in AIRPORTS.items()},
@@ -2521,9 +2849,20 @@ class H(BaseHTTPRequestHandler):
                 "radar_default": RADAR_DEFAULT,
                 "local_adsb": bool(LOCAL_ADSB_URL), "local_adsb_only": LOCAL_ADSB_ONLY,
                 "adsb_lol_key_set": bool(ADSB_LOL_API_KEY),
+                "mcp_enabled": mcp_enabled(),
+                "mcp_token_set": bool(MCP_TOKEN),
                 "poll_s": poll_now, "drive_source": drive["source"], "drive": drive_status(),
                 "uptime_s": round(time.time() - START_TIME),
             })
+        if path == "/mcp":
+            if not mcp_enabled():
+                return self.js(404, {"error": "not found"})
+            return self.send(
+                405,
+                json.dumps({"error": "method not allowed; use POST /mcp"}).encode(),
+                "application/json",
+                {"Allow": "POST", "MCP-Protocol-Version": mcp_lib.DEFAULT_PROTOCOL_VERSION},
+            )
         if path == "/api/meta":
             last_activity = time.time()
             return self.js(200, build_meta())
@@ -2559,6 +2898,23 @@ class H(BaseHTTPRequestHandler):
                 data["faa_alerts"] = []
                 data["faa_ok"] = True
             return self.js(200, data)
+        if path == "/api/aviation-wx":
+            last_activity = time.time()
+            qs = urllib.parse.parse_qs(query)
+            hub_code = HUB["code"] if HUB else ""
+            req_ap = "" if DEMO_MODE else (qs.get("airport") or [""])[0]
+            ap_code = airport_wait_lib.normalize_airport_code(req_ap) or hub_code
+            return self.js(200, weather_alerts_lib.get_aviation_weather(
+                HOME_LAT, HOME_LON, airport_code=ap_code, ua=UA,
+            ))
+        if path == "/api/daily-stats":
+            last_activity = time.time()
+            qs = urllib.parse.parse_qs(query)
+            try:
+                hrs = int((qs.get("hours") or ["24"])[0])
+            except ValueError:
+                hrs = 24
+            return self.js(200, build_daily_stats(hours=hrs))
         if path == "/api/events":
             last_activity = time.time()
             return self.stream_events()
@@ -2658,7 +3014,171 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return False
 
+    def _mcp_client_ip(self):
+        if TRUST_PROXY:
+            xff = (self.headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
+            if xff:
+                return xff
+        return (self.client_address[0] if self.client_address else "") or "unknown"
+
+    def _reject_mcp_too_large(self, content_length=0):
+        # Drain moderate oversized bodies (up to 64 KB) before closing so HTTP clients
+        # reliably receive the 413 JSON response instead of hitting a TCP RST mid-write.
+        drain = min(max(0, int(content_length or 0)), 65536)
+        if drain:
+            try:
+                self.rfile.read(drain)
+            except Exception:
+                pass
+        self.close_connection = True
+        self.send(
+            413,
+            json.dumps({"error": "payload too large", "max_bytes": mcp_lib.MAX_BODY_BYTES}).encode(),
+            "application/json",
+            {"Connection": "close", "MCP-Protocol-Version": mcp_lib.DEFAULT_PROTOCOL_VERSION},
+        )
+        try:
+            self.wfile.flush()
+        except Exception:
+            pass
+
+    def handle_mcp_post(self):
+        """POST /mcp: stateless MCP Streamable HTTP JSON-RPC 2.0 endpoint."""
+        global last_activity
+        if not mcp_enabled():
+            self.close_connection = True
+            return self.send(404, json.dumps({"error": "not found"}).encode(), "application/json", {"Connection": "close"})
+        host_hdr = (self.headers.get("Host") or "").strip()
+        if not host_hdr or not valid_host(host_hdr) or not mcp_lib.is_allowed_mcp_host(
+            host_hdr, allowed_hosts=MCP_ALLOWED_HOSTS, public_base_url=PUBLIC_BASE_URL,
+        ):
+            self.close_connection = True
+            return self.deny("forbidden host")
+        if self.headers.get("Origin") and not self.same_origin():
+            self.close_connection = True
+            return self.deny("forbidden origin")
+        if not mcp_lib.check_bearer_token(self.headers.get("Authorization"), MCP_TOKEN):
+            self.close_connection = True
+            return self.send(
+                401,
+                json.dumps({"error": "unauthorized"}).encode(),
+                "application/json",
+                {"WWW-Authenticate": "Bearer", "Connection": "close"},
+            )
+        raw_cl = self.headers.get("Content-Length")
+        if raw_cl is not None and raw_cl.strip():
+            try:
+                n = int(raw_cl.strip())
+            except ValueError:
+                self.close_connection = True
+                return self.send(400, json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Bad Content-Length"}}).encode(), "application/json", {"Connection": "close"})
+            if n < 0:
+                self.close_connection = True
+                return self.send(400, json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Bad Content-Length"}}).encode(), "application/json", {"Connection": "close"})
+        else:
+            n = 0
+        if n > mcp_lib.MAX_BODY_BYTES:
+            return self._reject_mcp_too_large(n)
+        raw = self.rfile.read(n) if n > 0 else b""
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return self.send(
+                400,
+                json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}).encode(),
+                "application/json",
+                {"MCP-Protocol-Version": mcp_lib.DEFAULT_PROTOCOL_VERSION},
+            )
+        client_ip = self._mcp_client_ip()
+        heavy = mcp_lib.is_expensive_mcp_request(msg)
+        allowed, retry_after = MCP_RATE_LIMITER.check(client_ip, heavy=heavy)
+        if not allowed:
+            return self.send(
+                429,
+                json.dumps({"error": "rate limit exceeded", "retry_after_s": retry_after}).encode(),
+                "application/json",
+                {"Retry-After": str(retry_after), "MCP-Protocol-Version": mcp_lib.DEFAULT_PROTOCOL_VERSION},
+            )
+        last_activity = time.time()
+        hub_code = HUB["code"] if HUB else ""
+
+        def _mcp_weather(req_ap=""):
+            ap = hub_code if DEMO_MODE else (airport_wait_lib.normalize_airport_code(req_ap) or hub_code)
+            return weather_alerts_lib.get_weather_bundle(HOME_LAT, HOME_LON, airport_code=ap, ua=UA)
+
+        def _mcp_wait(req_ap=""):
+            ap = hub_code if DEMO_MODE else (airport_wait_lib.normalize_airport_code(req_ap) or hub_code)
+            data = airport_wait_lib.get_airport_wait(ap, ua=UA)
+            if ap:
+                faa = weather_alerts_lib.get_faa_status(ap, ua=UA)
+                data["faa_alerts"] = faa.get("alerts") or []
+                data["faa_ok"] = bool(faa.get("ok"))
+            else:
+                data["faa_alerts"] = []
+                data["faa_ok"] = True
+            return data
+
+        def _mcp_aviation_wx(req_ap="", radius_mi=75.0):
+            # Resolve 3-letter IATA (e.g. LHR -> EGLL) or 4-letter ICAO via the bundled world airport
+            # catalog. Never blindly prefix "K" and never silently fall back to the home hub for an
+            # unknown code. PIREPs are centred on the requested airport, not always on home.
+            code = re.sub(r"[^A-Za-z0-9]", "", str(req_ap or "")).upper()
+            if not code:
+                return weather_alerts_lib.get_aviation_weather(
+                    HOME_LAT, HOME_LON, airport_code=hub_code, radius_mi=radius_mi, ua=UA,
+                )
+            rec = lookup_world_airport(code)
+            if rec is None or not rec.get("icao"):
+                shown = mcp_lib._echo(code)
+                return {
+                    "ok": False,
+                    "unknown_airport": True,
+                    "error": (
+                        f"Unknown airport code '{shown}'. Use a 3-letter IATA code (e.g. LHR, JFK) or a "
+                        "4-letter ICAO code (e.g. EGLL, KJFK) from the built-in world airport catalog, "
+                        "or omit 'airport' for the home airport."
+                    ),
+                    "airport_requested": shown,
+                    "icao": "",
+                    "taf": None,
+                    "pireps": [],
+                    "pirep_count": 0,
+                }
+            data = weather_alerts_lib.get_aviation_weather(
+                rec["lat"], rec["lon"], airport_code=rec["icao"], radius_mi=radius_mi, ua=UA,
+            )
+            data = dict(data)
+            data["airport"] = {"iata": rec.get("code"), "icao": rec.get("icao"), "name": rec.get("name")}
+            data["center"] = {"lat": rec["lat"], "lon": rec["lon"]}
+            return data
+
+        provider = {
+            "get_state": lambda: build_state(compact=True),
+            "get_track": build_track,
+            "hydrate_flight": hydrate_flight_for_mcp,
+            "get_wx_stations": lambda: dict(wx.get("stations") or {}),
+            "get_home": lambda: {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
+            "get_satellites": lambda: satellites_lib.get_satellites(DATA_DIR, ua=UA),
+            "get_weather": _mcp_weather,
+            "get_airport_wait": _mcp_wait,
+            "get_aviation_weather": _mcp_aviation_wx,
+            "get_daily_stats": lambda hours=24: build_daily_stats(hours=hours),
+            "is_read_only": lambda: bool(READ_ONLY or DEMO_MODE),
+            "watch_flight": mcp_watch_flight,
+            "unwatch_flight": mcp_unwatch_flight,
+            "get_base_url": lambda: request_origin(self.headers),
+            "airspace_enabled": airspace_enabled,
+            "get_airspace": lambda bbox: airspace_lib.get_airspace(bbox, DATA_DIR, ua=UA, log=log),
+        }
+        status, resp = mcp_lib.handle_jsonrpc(msg, provider)
+        extra = {"MCP-Protocol-Version": mcp_lib.DEFAULT_PROTOCOL_VERSION}
+        if resp is None:
+            return self.send(status, b"", "application/json", extra)
+        return self.send(status, json.dumps(resp).encode("utf-8"), "application/json", extra)
+
     def do_POST(self):
+        if self.path.split("?", 1)[0] == "/mcp":
+            return self.handle_mcp_post()
         if READ_ONLY or DEMO_MODE:
             return self.deny("Disabled in demo" if DEMO_MODE else "read-only mode")
         if self.path.split("?", 1)[0] == "/api/tail-lease":
@@ -2766,7 +3286,50 @@ class H(BaseHTTPRequestHandler):
         poll_done.wait(timeout=1.5)
         self.js(200, items)
 
+    def _mcp_method_not_allowed(self):
+        """Unsupported HTTP method on /mcp -> JSON 405 with Allow: POST (never the default 501 HTML page)."""
+        if not mcp_enabled():
+            self.close_connection = True
+            return self.send(404, json.dumps({"error": "not found"}).encode(), "application/json", {"Connection": "close"})
+        self.close_connection = True
+        return self.send(
+            405,
+            json.dumps({"error": "method not allowed; use POST /mcp"}).encode(),
+            "application/json",
+            {"Allow": "POST", "MCP-Protocol-Version": mcp_lib.DEFAULT_PROTOCOL_VERSION, "Connection": "close"},
+        )
+
+    def do_PUT(self):
+        if self.path.split("?", 1)[0] == "/mcp":
+            return self._mcp_method_not_allowed()
+        return self._mcp_method_not_allowed_other("PUT")
+
+    def do_PATCH(self):
+        if self.path.split("?", 1)[0] == "/mcp":
+            return self._mcp_method_not_allowed()
+        return self._mcp_method_not_allowed_other("PATCH")
+
+    def do_OPTIONS(self):
+        # No CORS is offered (cross-origin browser requests are rejected), so an OPTIONS preflight
+        # gets the same JSON 405 + Allow: POST as GET/DELETE instead of a 204 CORS response.
+        if self.path.split("?", 1)[0] == "/mcp":
+            return self._mcp_method_not_allowed()
+        return self._mcp_method_not_allowed_other("OPTIONS")
+
+    def _mcp_method_not_allowed_other(self, method):
+        # Paths other than /mcp keep the previous behaviour (501 Unsupported method).
+        self.send_error(501, "Unsupported method (%r)" % method)
+
     def do_DELETE(self):
+        if self.path.split("?", 1)[0] == "/mcp":
+            if not mcp_enabled():
+                return self.js(404, {"error": "not found"})
+            return self.send(
+                405,
+                json.dumps({"error": "method not allowed; stateless MCP server"}).encode(),
+                "application/json",
+                {"Allow": "POST", "MCP-Protocol-Version": mcp_lib.DEFAULT_PROTOCOL_VERSION},
+            )
         if READ_ONLY or DEMO_MODE:
             return self.deny("Disabled in demo" if DEMO_MODE else "read-only mode")
         m = re.fullmatch(r"/api/watch/([0-9a-f]{8})", self.path.split("?", 1)[0])
@@ -2792,6 +3355,7 @@ if __name__ == "__main__":
     ensure_data_dir()
     load_route_cache()
     load_owner_cache()
+    load_daily_stats()
     threading.Thread(target=poll_loop, daemon=True).start()
     threading.Thread(target=route_worker, daemon=True).start()
     threading.Thread(target=owner_worker, daemon=True).start()
@@ -2807,6 +3371,8 @@ if __name__ == "__main__":
             save_route_cache()
         if owner_dirty:
             save_owner_cache()
+        if daily_stats_dirty:
+            save_daily_stats()
         threading.Thread(target=httpd.shutdown, daemon=True).start()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -2818,5 +3384,7 @@ if __name__ == "__main__":
             save_route_cache()
         if owner_dirty:
             save_owner_cache()
+        if daily_stats_dirty:
+            save_daily_stats()
         http_pool.POOL.close_all()
         httpd.server_close()

@@ -1185,19 +1185,22 @@ class PortabilityConfigTests(unittest.TestCase):
 
         def fake_http(url, timeout=8):
             urls.append(url)
-            return {"ac": []}
+            return {"ac": [], "aircraft": []}
 
         try:
             S.LOCAL_ADSB_URL = ""
             S.sticky = 0
             S.http_json = fake_http
             src, _ = S.fetch_area()
-            self.assertEqual(src, "adsb.lol")
+            self.assertEqual(src, S.SOURCES[0][0])
             self.assertEqual(len(urls), 1)
             q_lat, q_lon = S.external_query_coords()
             self.assertEqual((q_lat, q_lon), (round(S.HOME_LAT, 1), round(S.HOME_LON, 1)))
             expected_nm = round((S.FETCH_RADIUS_MI + S.EXTERNAL_COORD_PAD_MI) * S.NM_PER_MI)
-            self.assertIn(f"/point/{q_lat:.1f}/{q_lon:.1f}/{expected_nm}", urls[0])
+            if src == "adsb.fi":
+                self.assertIn(f"/lat/{q_lat:.1f}/lon/{q_lon:.1f}/dist/{expected_nm}", urls[0])
+            else:
+                self.assertIn(f"/point/{q_lat:.1f}/{q_lon:.1f}/{expected_nm}", urls[0])
             # Exact 4-decimal home coordinates must NOT be sent to public ADS-B feeds
             self.assertNotIn(f"{S.HOME_LAT:.4f}", urls[0])
             self.assertNotIn(f"{S.HOME_LON:.4f}", urls[0])
@@ -2045,11 +2048,11 @@ class PortabilityConfigTests(unittest.TestCase):
             self.assertEqual(S.poll_now, S.POLL_BASE_SEC)
             self.assertEqual(S.effective_poll_sec(), 2.0, "fast polling resumes once healthy again")
 
-            # 429 path: limited_flag makes a successful fetch back off too
+            # 429 path: every feed rate-limited -> the poll fails and backs off
             orig_fetch = S.fetch_area
             def limited():
                 S.limited_flag = True
-                return "test", []
+                raise OSError("HTTP Error 429: Too Many Requests")
             S.fetch_area = limited
             S.refresh(force=True)
             S.fetch_area = orig_fetch
@@ -2142,6 +2145,7 @@ class PortabilityConfigTests(unittest.TestCase):
                 return "test", []
 
             def limited():
+                # Successful poll, but pretend a feed flagged 429: must NOT back off any more.
                 S.limited_flag = True
                 return "test", []
 
@@ -2164,8 +2168,13 @@ class PortabilityConfigTests(unittest.TestCase):
             for k in ("feed_ok", "feed_error", "poll_s", "feed_backoff", "feed_limited", "poll_base_s"):
                 self.assertIn(k, full)
 
-            # 429 rate-limit backoff (a feed answered 429 but another succeeded)
+            # A feed answered 429 but a fallback succeeded: no backoff, no rate-limit pill
             S.fetch_area = limited
+            S.refresh(force=True)
+            self.assertEqual(flags(), (False, False, 10.0, 10.0))
+
+            # Every feed rate-limited: the poll fails -> backoff + rate-limit pill
+            S.fetch_area = limited_fail
             S.refresh(force=True)
             b, lim, base, ps = flags()
             self.assertTrue(b); self.assertTrue(lim); self.assertEqual(base, 10.0); self.assertGreater(ps, 10.0)
@@ -2299,7 +2308,7 @@ class PortabilityConfigTests(unittest.TestCase):
 
             def limited():
                 S.limited_flag = True
-                return "test", []
+                raise OSError("HTTP Error 429: Too Many Requests")
             S.fetch_area = limited
             S.refresh(force=True)
             self.assertGreater(S.poll_now, S.POLL_BASE_SEC)
@@ -2690,6 +2699,139 @@ class MultiLegStopsTests(unittest.TestCase):
         apts = [dict(self.APTS[0]), {"code": "ZZZZ", "lat": None, "lon": None}, dict(self.APTS[2])]
         rt = S._strip_route({"from": "DFW", "to": "DFW", "airports": apts})
         self.assertNotIn("stops", rt, "a stop without usable coordinates disables stops")
+
+class FeedFallbackBackoffTests(unittest.TestCase):
+    """A 429 on one ADS-B feed that a fallback covers must not raise the rate-limit backoff pill;
+    only a poll where no feed delivers data because of 429 backs off. Feed order depends on the key."""
+
+    def setUp(self):
+        import urllib.error
+        self.urllib_error = urllib.error
+        self.saved = (S.LOCAL_ADSB_URL, S.http_json, S.sticky, S.POLL_BASE_SEC, S.poll_now, S.ok_streak,
+                      S.feed_rate_limited, S.limited_flag, S.load_watch, dict(S.cache),
+                      dict(S.feed_cooldown_until), dict(S.tail_leases))
+        S.LOCAL_ADSB_URL = ""
+        S.sticky = 0
+        S.POLL_BASE_SEC = 10.0
+        S.poll_now = 10.0
+        S.ok_streak = 0
+        S.feed_rate_limited = False
+        S.limited_flag = False
+        S.load_watch = lambda: []
+        S.feed_cooldown_until.clear()
+        S.tail_leases.clear()
+        S.cache.update(t=0.0, ok=False, source=None, aircraft={}, error=None)
+
+    def tearDown(self):
+        (S.LOCAL_ADSB_URL, S.http_json, S.sticky, S.POLL_BASE_SEC, S.poll_now, S.ok_streak,
+         S.feed_rate_limited, S.limited_flag, S.load_watch, cache, cd, leases) = self.saved
+        S.cache.clear(); S.cache.update(cache)
+        S.feed_cooldown_until.clear(); S.feed_cooldown_until.update(cd)
+        S.tail_leases.clear(); S.tail_leases.update(leases)
+
+    def fake(self, limited=(), failing=(), calls=None):
+        err = self.urllib_error
+
+        def host_of(url):
+            for name, base, *_ in S.SOURCES:
+                if url.startswith(base):
+                    return name
+            return url
+
+        def http(url, timeout=8):
+            name = host_of(url)
+            if calls is not None:
+                calls.append(name)
+            if name in limited:
+                raise err.HTTPError(url, 429, "Too Many Requests", {}, None)
+            if name in failing:
+                raise OSError("upstream down")
+            return {"ac": [], "aircraft": []}
+        return http
+
+    def flags(self):
+        st = S.build_state(compact=True)
+        return st["feed_backoff"], st["feed_limited"], st["poll_s"]
+
+    def test_primary_429_fallback_200_keeps_normal_poll(self):
+        first, second = S.SOURCES[0][0], S.SOURCES[1][0]
+        calls = []
+        S.http_json = self.fake(limited={first}, calls=calls)
+        S.refresh(force=True)
+        self.assertEqual(calls, [first, second])
+        self.assertEqual(S.cache["source"], second)
+        self.assertTrue(S.cache["ok"])
+        self.assertFalse(S.feed_rate_limited)
+        self.assertEqual(S.poll_now, 10.0)
+        self.assertEqual(self.flags(), (False, False, 10.0))
+        self.assertGreater(S.feed_cooldown_until.get(first, 0.0), time.time(), "429'd feed put on cooldown")
+
+        # Next poll skips the cooling feed instead of hitting its 429 again
+        calls.clear()
+        S.refresh(force=True)
+        self.assertNotIn(first, calls)
+        self.assertEqual(S.cache["source"], second)
+        self.assertEqual(self.flags(), (False, False, 10.0))
+
+        # After the cooldown expires the feed is tried again (sticky keeps the healthy fallback first)
+        S.feed_cooldown_until[first] = time.time() - 1
+        S.http_json = self.fake(failing={s[0] for s in S.SOURCES} - {first}, calls=calls)
+        calls.clear()
+        S.refresh(force=True)
+        self.assertIn(first, calls, "cooled feed retried once its cooldown expired")
+        self.assertEqual(S.cache["source"], first)
+        self.assertNotIn(first, S.feed_cooldown_until)
+        self.assertEqual(self.flags(), (False, False, 10.0))
+
+    def test_all_feeds_429_backs_off_and_flags_limited(self):
+        names = {s[0] for s in S.SOURCES}
+        S.http_json = self.fake(limited=names)
+        S.refresh(force=True)
+        self.assertFalse(S.cache["ok"])
+        self.assertTrue(S.feed_rate_limited)
+        self.assertGreater(S.poll_now, 10.0)
+        b, lim, ps = self.flags()
+        self.assertTrue(b); self.assertTrue(lim); self.assertGreater(ps, 10.0)
+        for n in names:
+            self.assertGreater(S.feed_cooldown_until.get(n, 0.0), time.time())
+
+        # Still failing while every feed is on cooldown: stays rate-limited
+        before = S.poll_now
+        S.refresh(force=True)
+        self.assertTrue(S.feed_rate_limited)
+        self.assertGreaterEqual(S.poll_now, before)
+
+    def test_all_feeds_down_without_429_is_not_limited(self):
+        S.http_json = self.fake(failing={s[0] for s in S.SOURCES})
+        S.refresh(force=True)
+        b, lim, ps = self.flags()
+        self.assertTrue(b); self.assertFalse(lim); self.assertGreater(ps, 10.0)
+
+    def test_feed_order_depends_on_adsb_lol_api_key(self):
+        base = [
+            ("adsb.lol", "https://api.adsb.lol/v2", "ac", None, {}),
+            ("adsb.fi", "https://opendata.adsb.fi/api/v2", "aircraft", None, {}),
+            ("airplanes.live", "https://api.airplanes.live/v2", "ac", None, {}),
+        ]
+        self.assertEqual([s[0] for s in S.order_sources(base, "")], ["adsb.fi", "adsb.lol", "airplanes.live"])
+        self.assertEqual([s[0] for s in S.order_sources(base, None)], ["adsb.fi", "adsb.lol", "airplanes.live"])
+        self.assertEqual([s[0] for s in S.order_sources(base, "some-key")], ["adsb.lol", "adsb.fi", "airplanes.live"])
+        live = [s[0] for s in S.SOURCES]
+        if S.ADSB_LOL_API_KEY:
+            self.assertEqual(live[0], "adsb.lol")
+        else:
+            self.assertEqual(live, ["adsb.fi", "adsb.lol", "airplanes.live"])
+
+    def test_without_key_adsb_lol_still_fallback_when_adsb_fi_fails(self):
+        if S.ADSB_LOL_API_KEY:
+            self.skipTest("ordering with key keeps adsb.lol first")
+        calls = []
+        S.http_json = self.fake(failing={"adsb.fi"}, calls=calls)
+        S.refresh(force=True)
+        self.assertEqual(calls, ["adsb.fi", "adsb.lol"])
+        self.assertEqual(S.cache["source"], "adsb.lol")
+        self.assertEqual(self.flags(), (False, False, 10.0))
+
 
 if __name__ == "__main__":
     unittest.main()

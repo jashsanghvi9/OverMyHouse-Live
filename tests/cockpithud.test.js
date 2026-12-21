@@ -292,39 +292,39 @@ const H = require('../static/cockpithud.js');
 {
   assert.deepStrictEqual(H.TAIL_REFRESH_OPTIONS.map((o) => o.s), [2, 4, 10]);
   assert.deepStrictEqual(H.TAIL_REFRESH_OPTIONS.map((o) => o.name), ['Fast', 'Balanced', 'Gentle']);
-  assert.strictEqual(H.TAIL_REFRESH_DEFAULT, 2);
+  assert.strictEqual(H.TAIL_REFRESH_DEFAULT, 10, 'default is 10s (Gentle)');
 
   // Validation / clamping to the allowed options
   for (const v of [2, 4, 10, '2', '4', '10']) assert.ok([2, 4, 10].includes(H.normalizeTailRefresh(v)), String(v));
   assert.strictEqual(H.normalizeTailRefresh('4'), 4);
   assert.strictEqual(H.normalizeTailRefresh(10), 10);
   for (const v of [null, undefined, '', ' ', 'junk', 0, 1, 3, 5, 6, 30, -4, true, false, NaN, Infinity, {}, [], '4s']) {
-    assert.strictEqual(H.normalizeTailRefresh(v), 2, `invalid ${JSON.stringify(v)} -> 2`);
+    assert.strictEqual(H.normalizeTailRefresh(v), 10, `invalid ${JSON.stringify(v)} -> default 10`);
   }
 
   // localStorage persistence + fallback
   const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), m }; };
   let st = mem();
-  assert.strictEqual(H.loadTailRefresh(st), 2, 'missing -> default 2');
+  assert.strictEqual(H.loadTailRefresh(st), 10, 'missing -> default 10');
   assert.strictEqual(H.saveTailRefresh(st, 4), 4);
   assert.strictEqual(st.getItem(H.TAIL_REFRESH_KEY), '4');
   assert.strictEqual(H.loadTailRefresh(st), 4, 'persisted choice restored');
   H.saveTailRefresh(st, 10);
   assert.strictEqual(H.loadTailRefresh(st), 10);
-  assert.strictEqual(H.saveTailRefresh(st, 7), 2, 'invalid choice stored as default');
+  assert.strictEqual(H.saveTailRefresh(st, 7), 10, 'invalid choice stored as default');
   st.setItem(H.TAIL_REFRESH_KEY, 'garbage');
-  assert.strictEqual(H.loadTailRefresh(st), 2, 'corrupt stored value -> 2');
+  assert.strictEqual(H.loadTailRefresh(st), 10, 'corrupt stored value -> default 10');
   st.setItem(H.TAIL_REFRESH_KEY, '3');
-  assert.strictEqual(H.loadTailRefresh(st), 2);
+  assert.strictEqual(H.loadTailRefresh(st), 10);
   const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
-  assert.strictEqual(H.loadTailRefresh(broken), 2, 'storage error -> 2');
+  assert.strictEqual(H.loadTailRefresh(broken), 10, 'storage error -> default 10');
   assert.strictEqual(H.saveTailRefresh(broken, 4), 4, 'storage error does not throw');
 
   // Lease payload wiring
   assert.deepStrictEqual(H.tailLeasePayload('client-abc123', 4, false), { id: 'client-abc123', interval_s: 4, release: false });
   assert.deepStrictEqual(H.tailLeasePayload('client-abc123', 10, true), { id: 'client-abc123', interval_s: 10, release: true });
-  assert.deepStrictEqual(H.tailLeasePayload('client-abc123', 'junk', false), { id: 'client-abc123', interval_s: 2, release: false });
-  assert.deepStrictEqual(H.tailLeasePayload('client-abc123', undefined), { id: 'client-abc123', interval_s: 2, release: false });
+  assert.deepStrictEqual(H.tailLeasePayload('client-abc123', 'junk', false), { id: 'client-abc123', interval_s: 10, release: false });
+  assert.deepStrictEqual(H.tailLeasePayload('client-abc123', undefined), { id: 'client-abc123', interval_s: 10, release: false });
 
   // Fallback state polling cadence
   assert.strictEqual(H.tailStatePollDelayMs(2000, false, 10, 10), 2000, 'idle 2D map unchanged');
@@ -333,7 +333,9 @@ const H = require('../static/cockpithud.js');
   assert.strictEqual(H.tailStatePollDelayMs(2000, true, 10, 10), 10000);
   assert.strictEqual(H.tailStatePollDelayMs(2000, true, 4, 2), 4000, 'another client faster: still this choice');
   assert.strictEqual(H.tailStatePollDelayMs(2000, true, 2, 15), 15000, 'server backoff wins');
-  assert.strictEqual(H.tailStatePollDelayMs(2000, true, 'junk', null), 2000);
+  assert.strictEqual(H.tailStatePollDelayMs(2000, true, 'junk', null), 10000, 'invalid choice -> default 10s');
+  assert.strictEqual(H.normalizeTailRefresh('2'), 2, 'saved 2s choice is kept');
+  assert.strictEqual(H.loadTailRefresh((() => { const m = mem(); m.setItem(H.TAIL_REFRESH_KEY, '2'); return m; })()), 2, 'stored 2s choice is kept');
 
   // cockpit.js wiring: picker in the right HUD panel, lease sends interval_s, re-sends on change, stable per-tab id
   const fs = require('fs');

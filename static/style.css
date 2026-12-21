@@ -1220,6 +1220,38 @@ body:not(.view-sky):not(.view-fpv) .sky-guide, body.kiosk .sky-guide, .sky-guide
 .tsa-cp.closed { opacity: .52; color: var(--dim); }
 .tsa-cp.busy { border-color: color-mix(in oklab, var(--landing) 55%, var(--edge)); color: #ffd48a; }
 .tsa-cp.very-busy { border-color: color-mix(in oklab, var(--alert) 62%, var(--edge)); color: #ffb0b0; }
+
+/* ── Connect AI (MCP) setup dialog ── */
+#mcp-dlg {
+  width: min(36rem, 94vw); max-height: 86vh; overflow: auto;
+  border: 1px solid var(--edge-hi); border-radius: 1rem; padding: 1.15rem 1.3rem 1.25rem;
+  background: linear-gradient(162deg, #111a2c, #070b13); color: var(--fg);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .86), inset 0 1px 0 rgba(255, 255, 255, .09);
+}
+#mcp-dlg::backdrop { background: color-mix(in oklab, #02040a 70%, transparent); backdrop-filter: blur(5px); }
+.mcp-badges { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .7rem; }
+.mcp-badge {
+  font-size: .66rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
+  padding: .16rem .5rem; border-radius: 999px;
+  background: rgba(148, 170, 210, .14); border: 1px solid var(--edge); color: #dce8fb;
+}
+.mcp-badge.ok { border-color: color-mix(in oklab, var(--home) 50%, var(--edge)); color: var(--home); background: rgba(77, 255, 176, .1); }
+.mcp-badge.warn { border-color: color-mix(in oklab, var(--landing) 55%, var(--edge)); color: #ffd48a; background: rgba(255, 179, 71, .12); }
+.mcp-url-row { display: flex; gap: .45rem; align-items: center; }
+.mcp-url-row input { flex: 1; min-width: 0; }
+.mcp-pre {
+  margin: 0 0 .7rem; padding: .75rem .85rem; border-radius: .6rem;
+  background: var(--well); border: 1px solid rgba(148, 170, 210, .18);
+  color: #cfe6ff; font-family: var(--mono); font-size: .74rem; line-height: 1.45;
+  overflow-x: auto; white-space: pre;
+}
+.mcp-try { margin: .2rem 0 .8rem; }
+.mcp-try-title { margin: 0 0 .3rem; font-size: .9rem; }
+.mcp-try-group { margin: .55rem 0 .25rem; font-size: .68rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: rgba(126, 232, 255, .8); }
+.mcp-try-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
+.mcp-try-list li { display: flex; gap: .5rem; align-items: center; justify-content: space-between; padding: .35rem .55rem; border-radius: .5rem; background: var(--well); border: 1px solid rgba(148, 170, 210, .14); font-size: .78rem; }
+.mcp-try-text { min-width: 0; }
+.mcp-copy-prompt { flex: none; padding: .15rem .5rem; font-size: .7rem; }
 .sat-mk { display: flex; align-items: center; gap: 5px; pointer-events: none; }
 .sat-mk svg { width: 22px; height: 22px; filter: drop-shadow(0 0 6px rgba(94, 242, 214, .75)); }
 .sat-mk .sat-lbl {

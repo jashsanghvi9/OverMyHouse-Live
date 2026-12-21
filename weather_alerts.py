@@ -84,6 +84,14 @@ _lock = threading.Lock()
 _weather_cache = {}  # (lat_r, lon_r) -> {t, fail_t, data, error}
 _nws_cache = {}      # (lat_r, lon_r) -> {t, fail_t, data, error}
 _faa_cache = {"t": 0.0, "fail_t": 0.0, "data": None, "error": None}
+_taf_cache = {}      # icao -> {t, fail_t, data, error}
+_pirep_cache = {}    # (lat_r, lon_r, rad_r) -> {t, fail_t, data, error}
+
+AVWX_TAF_URL = "https://aviationweather.gov/api/data/taf"
+AVWX_PIREP_URL = "https://aviationweather.gov/api/data/pirep"
+AVWX_TTL_SEC = 600.0
+AVWX_MAX_STALE_SEC = 3600.0
+AVWX_BACKOFF_SEC = 60.0
 
 
 def reset_caches():
@@ -92,6 +100,8 @@ def reset_caches():
         _weather_cache.clear()
         _nws_cache.clear()
         _faa_cache.update({"t": 0.0, "fail_t": 0.0, "data": None, "error": None})
+        _taf_cache.clear()
+        _pirep_cache.clear()
 
 
 def in_us_coverage(lat, lon):
@@ -144,7 +154,17 @@ def _default_get_bytes(url, headers=None, timeout=6.0):
 
 def _default_get_json(url, headers=None, timeout=6.0):
     raw = _default_get_bytes(url, headers=headers, timeout=timeout)
+    if not raw or not raw.strip():
+        return []
     return json.loads(raw.decode("utf-8"))
+
+
+def _prune_cache(cache_dict, max_entries=64):
+    if len(cache_dict) <= max_entries:
+        return
+    oldest = sorted(cache_dict.items(), key=lambda kv: float(kv[1].get("t", 0.0)))
+    for k, _ in oldest[: len(cache_dict) - max_entries]:
+        cache_dict.pop(k, None)
 
 
 # ---- Open-Meteo hyperlocal weather & stargazing conditions ------------------
@@ -813,5 +833,227 @@ def get_weather_bundle(lat, lon, airport_code="", *, now=None, get_json=None, ge
         "nws_supported": bool(nws.get("supported")),
         "faa_airport": code,
         "faa_alerts": faa.get("alerts") or [],
+        "updated_at": round(now),
+    }
+
+
+# ---- Aviation forecast (TAF) & Pilot Reports (PIREPs) via aviationweather.gov ----
+
+def _to_icao(code):
+    c = re.sub(r"[^A-Za-z0-9]", "", str(code or "")).upper()
+    if len(c) == 3 and c.isalpha():
+        return "K" + c
+    return c if len(c) == 4 else ""
+
+
+def _iso_utc(epoch):
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(epoch)))
+    except Exception:
+        return ""
+
+
+def parse_taf(raw):
+    """Normalize aviationweather.gov JSON TAF response."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    rec = raw[0]
+    if not isinstance(rec, dict):
+        return None
+    periods = []
+    for f in (rec.get("fcsts") or [])[:8]:
+        if not isinstance(f, dict):
+            continue
+        wdir = f.get("wdir")
+        wspd = f.get("wspd")
+        wgst = f.get("wgst")
+        wind = ""
+        if wspd is not None:
+            d_s = "VRB" if str(wdir) == "VRB" else (f"{int(wdir):03d}°" if isinstance(wdir, (int, float)) else "")
+            wind = f"{d_s} {int(wspd)} kt".strip()
+            if isinstance(wgst, (int, float)) and wgst > 0:
+                wind += f" G{int(wgst)}"
+        clouds = []
+        for cl in f.get("clouds") or []:
+            if isinstance(cl, dict) and cl.get("cover"):
+                base = cl.get("base")
+                clouds.append(f"{cl['cover']} {int(base):,} ft" if isinstance(base, (int, float)) else str(cl["cover"]))
+        vis = f.get("visib")
+        vis_s = f"{vis} SM" if vis is not None and str(vis) != "" else ""
+        periods.append({
+            "from_utc": _iso_utc(f.get("timeFrom")),
+            "to_utc": _iso_utc(f.get("timeTo")),
+            "change": str(f.get("fcstChange") or "BASE"),
+            "probability": f.get("probability"),
+            "wind": wind,
+            "visibility": vis_s,
+            "weather": str(f.get("wxString") or ""),
+            "clouds": ", ".join(clouds),
+        })
+    return {
+        "icao": str(rec.get("icaoId") or "").upper(),
+        "name": str(rec.get("name") or ""),
+        "issued_utc": str(rec.get("issueTime") or ""),
+        "valid_from_utc": _iso_utc(rec.get("validTimeFrom")),
+        "valid_to_utc": _iso_utc(rec.get("validTimeTo")),
+        "raw": str(rec.get("rawTAF") or ""),
+        "periods": periods,
+    }
+
+
+def get_taf(airport_code, *, now=None, get=None, ua=DEFAULT_UA):
+    """Fetch and cache Terminal Aerodrome Forecast (TAF) from aviationweather.gov."""
+    now = time.time() if now is None else now
+    icao = _to_icao(airport_code)
+    if not icao:
+        return {"ok": True, "icao": "", "taf": None, "stale": False}
+
+    with _lock:
+        ent = _taf_cache.get(icao)
+        if ent:
+            if ent.get("data") is not None and now - ent["t"] < AVWX_TTL_SEC:
+                return dict(ent["data"], stale=False)
+            if ent.get("fail_t") and now - ent["fail_t"] < AVWX_BACKOFF_SEC:
+                if ent.get("data") is not None and now - ent["t"] < AVWX_MAX_STALE_SEC:
+                    return dict(ent["data"], stale=True)
+                return {"ok": False, "icao": icao, "taf": None, "error": ent.get("error") or "unavailable"}
+
+    url = f"{AVWX_TAF_URL}?ids={urllib.parse.quote(icao)}&format=json"
+    getter = get or (lambda u: _default_get_json(u, headers={"User-Agent": ua}, timeout=6.0))
+    parsed = None
+    err = None
+    try:
+        raw = getter(url)
+        parsed = parse_taf(raw)
+        if parsed is None:
+            # Empty list is valid when a small airport has no TAF
+            if isinstance(raw, list):
+                parsed = {}
+            else:
+                err = "invalid TAF payload"
+    except Exception as e:
+        err = type(e).__name__
+
+    with _lock:
+        if parsed is not None:
+            payload = {"ok": True, "icao": icao, "taf": parsed or None, "updated_at": round(now), "stale": False}
+            _taf_cache[icao] = {"t": now, "fail_t": 0.0, "data": payload, "error": None}
+            _prune_cache(_taf_cache, 64)
+            return dict(payload)
+        prev = _taf_cache.get(icao) or {"t": 0.0, "data": None}
+        prev["fail_t"] = now
+        prev["error"] = err or "unavailable"
+        _taf_cache[icao] = prev
+        if prev.get("data") is not None and now - prev["t"] < AVWX_MAX_STALE_SEC:
+            return dict(prev["data"], stale=True)
+        return {"ok": False, "icao": icao, "taf": None, "error": prev["error"]}
+
+
+def parse_pireps(raw, *, limit=15):
+    """Normalize aviationweather.gov JSON PIREP response (turbulence, icing, sky reports)."""
+    if not isinstance(raw, list):
+        return None
+    out = []
+    for r in raw:
+        if not isinstance(r, dict):
+            continue
+        tb_int = str(r.get("tbInt1") or "").strip()
+        tb_type = str(r.get("tbType1") or "").strip()
+        icg_int = str(r.get("icgInt1") or "").strip()
+        icg_type = str(r.get("icgType1") or "").strip()
+        fl = r.get("fltLvl")
+        alt_ft = int(fl) * 100 if isinstance(fl, (int, float)) and fl > 0 else None
+        urgent = str(r.get("pirepType") or "").upper() == "URGENT" or " UUA " in f" {r.get('rawOb') or ''} "
+        obs_epoch = _num(r.get("obsTime")) or 0.0
+        out.append({
+            "_obs_epoch": obs_epoch,
+            "time_utc": _iso_utc(r.get("obsTime")),
+            "urgent": urgent,
+            "aircraft_type": str(r.get("acType") or ""),
+            "altitude_ft": alt_ft,
+            "lat": _num(r.get("lat")),
+            "lon": _num(r.get("lon")),
+            "turbulence": " ".join(x for x in (tb_int, tb_type) if x) or None,
+            "icing": " ".join(x for x in (icg_int, icg_type) if x) or None,
+            "weather": str(r.get("wxString") or "") or None,
+            "raw": _trim(r.get("rawOb") or "", 240),
+        })
+    # Strictly newest-first by observation time before slicing [:limit] (urgent/turbulence/icing are
+    # still counted separately and flagged per report).
+    out.sort(key=lambda p: -p["_obs_epoch"])
+    trimmed = out[:limit]
+    for p in trimmed:
+        p.pop("_obs_epoch", None)
+    return trimmed
+
+
+def get_pireps(lat, lon, radius_mi=75.0, *, now=None, get=None, ua=DEFAULT_UA):
+    """Fetch and cache recent pilot reports (PIREPs) in a bounding box around (lat, lon)."""
+    now = time.time() if now is None else now
+    rad = max(20.0, min(150.0, float(radius_mi or 75.0)))
+    key = (round(float(lat), 2), round(float(lon), 2), int(round(rad / 25.0) * 25))
+    with _lock:
+        ent = _pirep_cache.get(key)
+        if ent:
+            if ent.get("data") is not None and now - ent["t"] < AVWX_TTL_SEC:
+                return dict(ent["data"], stale=False)
+            if ent.get("fail_t") and now - ent["fail_t"] < AVWX_BACKOFF_SEC:
+                if ent.get("data") is not None and now - ent["t"] < AVWX_MAX_STALE_SEC:
+                    return dict(ent["data"], stale=True)
+                return {"ok": False, "pireps": [], "error": ent.get("error") or "unavailable"}
+
+    dlat = rad / 69.0
+    dlon = rad / max(15.0, 69.0 * math.cos(math.radians(float(lat))))
+    s = max(-90.0, float(lat) - dlat)
+    n = min(90.0, float(lat) + dlat)
+    w = max(-180.0, float(lon) - dlon)
+    e = min(180.0, float(lon) + dlon)
+    url = f"{AVWX_PIREP_URL}?bbox={s:.3f},{w:.3f},{n:.3f},{e:.3f}&age=3&format=json"
+    getter = get or (lambda u: _default_get_json(u, headers={"User-Agent": ua}, timeout=6.0))
+    parsed = None
+    err = None
+    try:
+        raw = getter(url)
+        parsed = parse_pireps(raw)
+        if parsed is None:
+            err = "invalid PIREP payload"
+    except Exception as exc:
+        err = type(exc).__name__
+
+    with _lock:
+        if parsed is not None:
+            payload = {"ok": True, "radius_mi": rad, "pireps": parsed, "updated_at": round(now), "stale": False}
+            _pirep_cache[key] = {"t": now, "fail_t": 0.0, "data": payload, "error": None}
+            _prune_cache(_pirep_cache, 64)
+            return dict(payload)
+        prev = _pirep_cache.get(key) or {"t": 0.0, "data": None}
+        prev["fail_t"] = now
+        prev["error"] = err or "unavailable"
+        _pirep_cache[key] = prev
+        if prev.get("data") is not None and now - prev["t"] < AVWX_MAX_STALE_SEC:
+            return dict(prev["data"], stale=True)
+        return {"ok": False, "radius_mi": rad, "pireps": [], "error": prev["error"]}
+
+
+def get_aviation_weather(lat, lon, airport_code="", radius_mi=75.0, *, now=None, get=None, ua=DEFAULT_UA):
+    """Combined TAF forecast + nearby PIREPs (turbulence/icing reports)."""
+    now = time.time() if now is None else now
+    taf_res = get_taf(airport_code, now=now, get=get, ua=ua) if airport_code else {"ok": True, "icao": "", "taf": None, "stale": False}
+    pirep_res = get_pireps(lat, lon, radius_mi=radius_mi, now=now, get=get, ua=ua)
+    pireps = pirep_res.get("pireps") or []
+    turb_count = sum(1 for p in pireps if p.get("turbulence"))
+    icing_count = sum(1 for p in pireps if p.get("icing"))
+    urgent_count = sum(1 for p in pireps if p.get("urgent"))
+    return {
+        "ok": bool(taf_res.get("ok") or pirep_res.get("ok")),
+        "icao": taf_res.get("icao") or "",
+        "taf": taf_res.get("taf"),
+        "taf_ok": bool(taf_res.get("ok")),
+        "radius_mi": pirep_res.get("radius_mi", radius_mi),
+        "pirep_count": len(pireps),
+        "turbulence_reports": turb_count,
+        "icing_reports": icing_count,
+        "urgent_reports": urgent_count,
+        "pireps": pireps,
         "updated_at": round(now),
     }

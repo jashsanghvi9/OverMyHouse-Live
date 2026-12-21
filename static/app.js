@@ -1643,6 +1643,7 @@ async function fetchMeta() {
     syncDemoControls(isDemo, isRo);
     if (lastState) applyState(lastState);
     syncAirspace();
+    syncMcpButton();
   } catch (_) {}
 }
 
@@ -1726,7 +1727,7 @@ function fallbackPollDelayMs() {
   const H = window.CockpitHud;
   if (!cv || typeof cv.isOpen !== 'function' || !cv.isOpen() || !H || typeof H.tailStatePollDelayMs !== 'function') return POLL_MS;
   const demo = isDemoMode();
-  const choice = demo ? 10 : (typeof cv.getRefreshSec === 'function' ? cv.getRefreshSec() : 2);
+  const choice = demo ? 10 : (typeof cv.getRefreshSec === 'function' ? cv.getRefreshSec() : 10);
   return H.tailStatePollDelayMs(POLL_MS, true, choice, lastState && lastState.poll_s, demo);
 }
 
@@ -1963,6 +1964,86 @@ $('drive-open').addEventListener('click', async () => {
 });
 $('drive-close').addEventListener('click', () => driveDlg.close());
 driveDlg.addEventListener('click', (e) => { if (e.target === driveDlg) driveDlg.close(); });
+
+// ---- Connect AI (MCP) setup modal (only shown when MCP_ENABLED=1) ----
+const mcpDlg = $('mcp-dlg');
+let mcpTab = 'cursor';
+function mcpEndpointUrl() {
+  const basePath = location.pathname.endsWith('/') ? location.pathname : location.pathname.replace(/\/[^/]*$/, '/');
+  return `${location.origin}${basePath}mcp`;
+}
+function syncMcpButton() {
+  const btn = $('mcp-open');
+  if (!btn) return;
+  btn.hidden = !(metaCache && metaCache.mcp_enabled && !metaCache.demo_mode);
+}
+function buildMcpSnippet(tab) {
+  const url = mcpEndpointUrl();
+  const hasTok = Boolean(metaCache && metaCache.mcp_token_set);
+  if (tab === 'claude-code') {
+    return hasTok
+      ? `claude mcp add --transport http overmyhouse ${url} \\\n  --header "Authorization: Bearer YOUR_MCP_TOKEN"`
+      : `claude mcp add --transport http overmyhouse ${url}`;
+  }
+  if (tab === 'hermes') {
+    const cfg = {
+      name: 'overmyhouse',
+      transport: 'streamable_http',
+      url,
+      ...(hasTok ? { headers: { Authorization: 'Bearer YOUR_MCP_TOKEN' } } : {}),
+    };
+    return JSON.stringify(cfg, null, 2);
+  }
+  const server = {
+    url,
+    ...(hasTok ? { headers: { Authorization: 'Bearer YOUR_MCP_TOKEN' } } : {}),
+  };
+  return JSON.stringify({ mcpServers: { overmyhouse: server } }, null, 2);
+}
+function renderMcpDialog() {
+  if (!mcpDlg) return;
+  const ro = Boolean(metaCache && metaCache.read_only);
+  const hasTok = Boolean(metaCache && metaCache.mcp_token_set);
+  const url = mcpEndpointUrl();
+  $('mcp-url').value = url;
+  $('mcp-badges').innerHTML = [
+    '<span class="mcp-badge ok">MCP Active</span>',
+    `<span class="mcp-badge">${ro ? 'Read-Only (14 tools)' : 'Read + Watch (16 tools)'}</span>`,
+    `<span class="mcp-badge ${hasTok ? 'ok' : 'warn'}">${hasTok ? 'Bearer Token Required' : 'Open (LAN / Tailnet)'}</span>`,
+    '<span class="mcp-badge">Resources · Prompts · MCP App</span>',
+  ].join('');
+  for (const b of mcpDlg.querySelectorAll('button[data-mcp-tab]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.mcpTab === mcpTab));
+  }
+  $('mcp-snippet').textContent = buildMcpSnippet(mcpTab);
+  $('mcp-copy-status').textContent = '';
+}
+async function copyText(txt, msg) {
+  try {
+    await navigator.clipboard.writeText(txt);
+    $('mcp-copy-status').textContent = msg;
+  } catch (_) {
+    $('mcp-copy-status').textContent = 'Select and copy the text above.';
+  }
+}
+if ($('mcp-open') && mcpDlg) {
+  $('mcp-open').addEventListener('click', () => { renderMcpDialog(); mcpDlg.showModal(); });
+  $('mcp-close').addEventListener('click', () => mcpDlg.close());
+  mcpDlg.addEventListener('click', (e) => { if (e.target === mcpDlg) mcpDlg.close(); });
+  mcpDlg.addEventListener('click', (e) => {
+    const t = e.target.closest('button[data-mcp-tab]');
+    if (!t) return;
+    mcpTab = t.dataset.mcpTab;
+    renderMcpDialog();
+  });
+  $('mcp-copy-url').addEventListener('click', () => copyText($('mcp-url').value, 'Endpoint URL copied!'));
+  $('mcp-copy-snippet').addEventListener('click', () => copyText($('mcp-snippet').textContent, 'Config snippet copied!'));
+  mcpDlg.addEventListener('click', (e) => {
+    const b = e.target.closest('button.mcp-copy-prompt');
+    if (!b) return;
+    copyText(b.dataset.prompt || '', 'Prompt copied!');
+  });
+}
 $('dp').addEventListener('change', driveGroups);
 $('drive-form').addEventListener('submit', async (e) => {
   e.preventDefault();

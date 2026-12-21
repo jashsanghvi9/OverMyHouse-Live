@@ -123,6 +123,7 @@
           </span>
           <button type="button" id="drive-open" class="link-btn">Drive time source</button>
           <span class="demo-disabled-hint" id="drive-demo-hint" hidden>Disabled in demo</span>
+          <button type="button" id="mcp-open" class="link-btn" hidden>Connect AI (MCP)</button>
           <a id="kiosk-link" href="?kiosk=1">Kiosk mode</a>
         </div>
         <p class="shortcuts" aria-hidden="true">Keys: <kbd>1</kbd>–<kbd>3</kbd> view · <kbd>W</kbd> radar · <kbd>S</kbd> sky guide · <kbd>H</kbd> controls · <kbd>O</kbd> recent · <kbd>F</kbd> fullscreen · <kbd>R</kbd> reset</p>
@@ -252,6 +253,68 @@
           <button type="submit" class="dlg-btn primary">Save</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="mcp-dlg" aria-labelledby="mcp-dlg-title">
+      <div class="dlg-head">
+        <div>
+          <h2 id="mcp-dlg-title">Connect AI Assistant (MCP)</h2>
+          <p id="mcp-dlg-sub" class="dlg-sub">Built-in Streamable HTTP MCP server</p>
+        </div>
+        <button type="button" id="mcp-close" class="dlg-btn">Close</button>
+      </div>
+      <div id="mcp-badges" class="mcp-badges"></div>
+      <p class="hint" style="margin:0 0 .65rem">Unauthenticated MCP is for localhost, LAN, or Tailscale only — always set <code>MCP_TOKEN</code> (and <code>MCP_ALLOWED_HOSTS</code> for custom domains) behind a reverse proxy, and never expose unauthenticated <code>/mcp</code> to the public internet.</p>
+      <div class="dfield">
+        <label for="mcp-url">MCP Endpoint URL</label>
+        <div class="mcp-url-row">
+          <input id="mcp-url" type="text" readonly spellcheck="false">
+          <button type="button" id="mcp-copy-url" class="dlg-btn">Copy URL</button>
+        </div>
+      </div>
+      <div class="row" style="margin:.65rem 0 .45rem">
+        <span>Client snippet</span>
+        <div class="seg" role="group" aria-label="MCP client config">
+          <button type="button" data-mcp-tab="cursor" aria-pressed="true">Cursor / Claude</button>
+          <button type="button" data-mcp-tab="claude-code" aria-pressed="false">Claude Code</button>
+          <button type="button" data-mcp-tab="hermes" aria-pressed="false">Hermes / HTTP</button>
+        </div>
+      </div>
+      <pre id="mcp-snippet" class="mcp-pre"></pre>
+      <div class="mcp-try" id="mcp-try">
+        <h3 class="mcp-try-title">Try asking</h3>
+        <p class="mcp-try-group">Overhead right now</p>
+        <ul class="mcp-try-list">
+          <li><span class="mcp-try-text">What is flying over my house right now?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="What is flying over my house right now?" aria-label="Copy prompt: What is flying over my house right now?">Copy</button></li>
+          <li><span class="mcp-try-text">What was that loud plane a few minutes ago? Tell me the airline, aircraft type, altitude and route.</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="What was that loud plane a few minutes ago? Tell me the airline, aircraft type, altitude and route." aria-label="Copy prompt: What was that loud plane a few minutes ago? Tell me the airline, aircraft type, altitude and route.">Copy</button></li>
+          <li><span class="mcp-try-text">Show me a radar snapshot of the aircraft within 10 miles.</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="Show me a radar snapshot of the aircraft within 10 miles." aria-label="Copy prompt: Show me a radar snapshot of the aircraft within 10 miles.">Copy</button></li>
+          <li><span class="mcp-try-text">How many planes flew over in the last 24 hours, and what was the lowest one?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="How many planes flew over in the last 24 hours, and what was the lowest one?" aria-label="Copy prompt: How many planes flew over in the last 24 hours, and what was the lowest one?">Copy</button></li>
+        </ul>
+        <p class="mcp-try-group">Rare &amp; interesting traffic</p>
+        <ul class="mcp-try-list">
+          <li><span class="mcp-try-text">Are there any military aircraft, helicopters or private jets nearby right now?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="Are there any military aircraft, helicopters or private jets nearby right now?" aria-label="Copy prompt: Are there any military aircraft, helicopters or private jets nearby right now?">Copy</button></li>
+          <li><span class="mcp-try-text">Show me the most interesting traffic around here with a radar snapshot, including each aircraft's type, altitude and route.</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="Show me the most interesting traffic around here with a radar snapshot, including each aircraft's type, altitude and route." aria-label="Copy prompt: Show me the most interesting traffic around here with a radar snapshot, including each aircraft's type, altitude and route.">Copy</button></li>
+          <li><span class="mcp-try-text">Are any aircraft squawking an emergency code nearby?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="Are any aircraft squawking an emergency code nearby?" aria-label="Copy prompt: Are any aircraft squawking an emergency code nearby?">Copy</button></li>
+        </ul>
+        <p class="mcp-try-group">Airport runs</p>
+        <ul class="mcp-try-list">
+          <li><span class="mcp-try-text">What is the current runway flow and weather at my home airport?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="What is the current runway flow and weather at my home airport?" aria-label="Copy prompt: What is the current runway flow and weather at my home airport?">Copy</button></li>
+          <li><span class="mcp-try-text">I'm picking someone up at the airport. When should I leave, based on the touchdown ETA and drive time?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="I'm picking someone up at the airport. When should I leave, based on the touchdown ETA and drive time?" aria-label="Copy prompt: I'm picking someone up at the airport. When should I leave, based on the touchdown ETA and drive time?">Copy</button></li>
+          <li><span class="mcp-try-text">I'm dropping someone off at JFK. What are the TSA and PreCheck wait times?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="I'm dropping someone off at JFK. What are the TSA and PreCheck wait times?" aria-label="Copy prompt: I'm dropping someone off at JFK. What are the TSA and PreCheck wait times?">Copy</button></li>
+          <li><span class="mcp-try-text">Which flights are approaching my home airport right now?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="Which flights are approaching my home airport right now?" aria-label="Copy prompt: Which flights are approaching my home airport right now?">Copy</button></li>
+        </ul>
+        <p class="mcp-try-group">Pilot weather &amp; stargazing</p>
+        <ul class="mcp-try-list">
+          <li><span class="mcp-try-text">What is the TAF and what are the latest pilot reports (PIREPs) for LHR?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="What is the TAF and what are the latest pilot reports (PIREPs) for LHR?" aria-label="Copy prompt: What is the TAF and what are the latest pilot reports (PIREPs) for LHR?">Copy</button></li>
+          <li><span class="mcp-try-text">Are there any turbulence or icing reports near JFK?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="Are there any turbulence or icing reports near JFK?" aria-label="Copy prompt: Are there any turbulence or icing reports near JFK?">Copy</button></li>
+          <li><span class="mcp-try-text">Is tonight good for stargazing?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="Is tonight good for stargazing?" aria-label="Copy prompt: Is tonight good for stargazing?">Copy</button></li>
+          <li><span class="mcp-try-text">When is the next visible ISS, Tiangong or Hubble pass tonight?</span><button type="button" class="dlg-btn mcp-copy-prompt" data-prompt="When is the next visible ISS, Tiangong or Hubble pass tonight?" aria-label="Copy prompt: When is the next visible ISS, Tiangong or Hubble pass tonight?">Copy</button></li>
+        </ul>
+      </div>
+      <div class="dlg-actions" style="justify-content:space-between;align-items:center">
+        <span id="mcp-copy-status" class="hint" role="status" style="flex-basis:auto"></span>
+        <button type="button" id="mcp-copy-snippet" class="dlg-btn primary">Copy config</button>
+      </div>
     </dialog>
 
     <!-- DEMO_UI -->
