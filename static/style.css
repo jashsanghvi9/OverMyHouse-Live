@@ -1196,6 +1196,14 @@ body:not(.view-sky):not(.view-fpv) .sky-guide, body.kiosk .sky-guide, .sky-guide
 .alert-card.sev-minor .alert-sev { background: rgba(94, 200, 255, .2); color: #bfe6ff; }
 .alert-card p { margin: .25rem 0 0; font-size: .76rem; line-height: 1.45; color: #c7d5eb; }
 .alert-card .alert-meta { font-size: .68rem; color: var(--dim); }
+.tsa-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: .75rem; }
+.tsa-tab {
+  font-family: var(--mono); font-size: .72rem; font-weight: 600; letter-spacing: .04em;
+  padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  background: rgba(16, 26, 42, .82); color: var(--dim); border: 1px solid var(--edge);
+}
+.tsa-tab:hover, .tsa-tab:focus-visible { border-color: var(--cyan); color: #fff; outline: none; }
+.tsa-tab[aria-selected="true"] { background: rgba(94, 200, 255, .18); border-color: var(--cyan); color: #fff; }
 .tsa-section { margin-top: .85rem; padding-top: .75rem; border-top: 1px solid var(--edge); }
 .tsa-section h3 {
   margin: 0 0 .45rem; font-family: var(--display); font-weight: 800; font-size: 1.1rem;

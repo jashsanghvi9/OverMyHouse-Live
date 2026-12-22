@@ -744,12 +744,30 @@ def parse_faa_nas_xml(xml_bytes):
     return {"updated": updated, "by_airport": by_airport}
 
 
-def get_faa_status(airport_code="", *, now=None, get_bytes=None, ua=DEFAULT_UA):
-    """Fetch and cache FAA NAS airport operational alerts, optionally filtered to one IATA code."""
+def _norm_faa_code(raw):
+    c = re.sub(r"[^A-Z0-9]", "", (raw or "").upper())
+    if len(c) == 4 and c.startswith("K"):
+        c = c[1:]
+    return c
+
+
+def _norm_faa_codes(airport_code="", airport_codes=None):
+    out = []
+    seen = set()
+    raw_list = list(airport_codes) if airport_codes is not None else ([airport_code] if airport_code else [])
+    for item in raw_list:
+        c = _norm_faa_code(item)
+        if c and c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
+
+
+def get_faa_status(airport_code="", *, airport_codes=None, now=None, get_bytes=None, ua=DEFAULT_UA):
+    """Fetch and cache FAA NAS airport operational alerts, filtered to one or more IATA codes."""
     now = time.time() if now is None else now
-    code = re.sub(r"[^A-Z0-9]", "", (airport_code or "").upper())
-    if len(code) == 4 and code.startswith("K"):
-        code = code[1:]
+    codes = _norm_faa_codes(airport_code, airport_codes)
+    code = codes[0] if codes else ""
 
     cached_data = None
     stale = False
@@ -762,7 +780,7 @@ def get_faa_status(airport_code="", *, now=None, get_bytes=None, ua=DEFAULT_UA):
                 cached_data = _faa_cache["data"]
                 stale = True
             else:
-                return {"ok": False, "airport": code, "alerts": [], "error": _faa_cache["error"] or "unavailable"}
+                return {"ok": False, "airport": code, "airports": codes, "alerts": [], "by_airport": {}, "error": _faa_cache["error"] or "unavailable"}
 
     if cached_data is None:
         getter = get_bytes or (lambda u: _default_get_bytes(u, headers={"User-Agent": ua}, timeout=6.0))
@@ -786,14 +804,21 @@ def get_faa_status(airport_code="", *, now=None, get_bytes=None, ua=DEFAULT_UA):
                     cached_data = _faa_cache["data"]
                     stale = True
                 else:
-                    return {"ok": False, "airport": code, "alerts": [], "error": _faa_cache["error"]}
+                    return {"ok": False, "airport": code, "airports": codes, "alerts": [], "by_airport": {}, "error": _faa_cache["error"]}
 
     by_ap = cached_data.get("by_airport") or {}
-    alerts = list(by_ap.get(code, ())) if code else []
+    alerts = []
+    per_ap = {}
+    for c in codes:
+        ap_alerts = list(by_ap.get(c, ()))
+        per_ap[c] = ap_alerts
+        alerts.extend(ap_alerts)
     return {
         "ok": True,
         "source": "FAA NAS Status",
         "airport": code,
+        "airports": codes,
+        "by_airport": per_ap,
         "faa_updated": cached_data.get("updated") or "",
         "alerts": alerts,
         "updated_at": round(_faa_cache["t"] or now),
@@ -801,18 +826,17 @@ def get_faa_status(airport_code="", *, now=None, get_bytes=None, ua=DEFAULT_UA):
     }
 
 
-def get_weather_bundle(lat, lon, airport_code="", *, now=None, get_json=None, get_bytes=None, ua=DEFAULT_UA):
+def get_weather_bundle(lat, lon, airport_code="", *, airport_codes=None, now=None, get_json=None, get_bytes=None, ua=DEFAULT_UA):
     """Combined payload for /api/weather: hyperlocal weather + stargazing + NWS & FAA alerts."""
     now = time.time() if now is None else now
     wx = get_local_weather(lat, lon, now=now, get=get_json, ua=ua)
     nws = get_nws_alerts(lat, lon, now=now, get=get_json, ua=ua)
-    code = re.sub(r"[^A-Z0-9]", "", (airport_code or "").upper())
-    if len(code) == 4 and code.startswith("K"):
-        code = code[1:]
+    codes = _norm_faa_codes(airport_code, airport_codes)
+    code = codes[0] if codes else ""
     faa = (
-        get_faa_status(code, now=now, get_bytes=get_bytes, ua=ua)
-        if code and in_us_coverage(lat, lon)
-        else {"ok": True, "airport": code, "alerts": [], "stale": False}
+        get_faa_status(code, airport_codes=codes, now=now, get_bytes=get_bytes, ua=ua)
+        if codes and in_us_coverage(lat, lon)
+        else {"ok": True, "airport": code, "airports": codes, "alerts": [], "by_airport": {}, "stale": False}
     )
 
     # Combine active alerts (omit routine GA-only PPR notices from the top banner while keeping them in faa_alerts)
@@ -832,6 +856,7 @@ def get_weather_bundle(lat, lon, airport_code="", *, now=None, get_json=None, ge
         "nws_alerts": nws.get("alerts") or [],
         "nws_supported": bool(nws.get("supported")),
         "faa_airport": code,
+        "faa_airports": codes,
         "faa_alerts": faa.get("alerts") or [],
         "updated_at": round(now),
     }

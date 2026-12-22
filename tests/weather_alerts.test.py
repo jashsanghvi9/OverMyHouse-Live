@@ -412,6 +412,85 @@ class WeatherAlertsTests(unittest.TestCase):
             weather_alerts.get_faa_status = orig_faa
             server.DEMO_MODE = orig_demo
 
+    def test_multi_hub_faa_alerts_and_airport_wait(self):
+        # 1. get_faa_status aggregates alerts across multiple home airports in one cached XML fetch
+        calls = {"n": 0}
+        def fake_faa(_u):
+            calls["n"] += 1
+            return SAMPLE_FAA_XML
+
+        res = weather_alerts.get_faa_status(
+            airport_codes=["KJFK", "DFW", "JFK", "LGA"],
+            now=2000.0,
+            get_bytes=fake_faa,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(res["airport"], "JFK")
+        self.assertEqual(res["airports"], ["JFK", "DFW", "LGA"])
+        # JFK has Ground Stop; DFW has GA PPR; LGA has none
+        self.assertEqual(len(res["by_airport"]["JFK"]), 1)
+        self.assertEqual(len(res["by_airport"]["DFW"]), 1)
+        self.assertEqual(len(res["by_airport"]["LGA"]), 0)
+        self.assertEqual(len(res["alerts"]), 2)
+
+        # 2. get_weather_bundle surfaces FAA alerts from secondary hubs (e.g. LGA primary, JFK secondary)
+        bundle = weather_alerts.get_weather_bundle(
+            40.7128, -74.0060,
+            airport_code="LGA",
+            airport_codes=["LGA", "JFK"],
+            now=2000.0,
+            get_json=lambda u: SAMPLE_OPEN_METEO if "open-meteo" in u else SAMPLE_NWS_GEOJSON,
+            get_bytes=fake_faa,
+        )
+        self.assertEqual(bundle["faa_airport"], "LGA")
+        self.assertEqual(bundle["faa_airports"], ["LGA", "JFK"])
+        self.assertEqual(len(bundle["faa_alerts"]), 1)
+        self.assertEqual(bundle["faa_alerts"][0]["airport"], "JFK")
+        self.assertTrue(any(a.get("source") == "faa" and a.get("airport") == "JFK" for a in bundle["alerts"]))
+
+        # 3. HTTP /api/airport-wait with multiple HUBS returns primary + airports[] list
+        import server
+        orig_hubs, orig_hub = server.HUBS, server.HUB
+        orig_wait = airport_wait.get_airport_wait
+        orig_faa = weather_alerts.get_faa_status
+        orig_demo = server.DEMO_MODE
+        hubs_nyc, _ = server.build_hubs_config({"HOME_AIRPORT_CODE": "JFK,LGA"}, 40.7128, -74.0060)
+        server.HUBS = hubs_nyc
+        server.HUB = hubs_nyc[0]
+        server.DEMO_MODE = False
+
+        airport_wait.get_airport_wait = lambda code, **kw: orig_wait(code, get=lambda _u, _h: SAMPLE_JFK_WAIT)
+        weather_alerts.get_faa_status = lambda airport_code="", **kw: orig_faa(
+            airport_code,
+            airport_codes=kw.get("airport_codes"),
+            get_bytes=lambda _u: SAMPLE_FAA_XML,
+        )
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/airport-wait", timeout=5) as r:
+                aw = json.loads(r.read().decode())
+            self.assertEqual(aw["airport"], "JFK")
+            self.assertEqual([e["airport"] for e in aw["airports"]], ["JFK", "LGA"])
+            self.assertEqual(len(aw["airports"][0]["faa_alerts"]), 1)
+            self.assertEqual(len(aw["airports"][1]["faa_alerts"]), 0)
+
+            # Explicit ?airport=LGA queries single airport
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/airport-wait?airport=LGA", timeout=5) as r:
+                aw_lga = json.loads(r.read().decode())
+            self.assertEqual(aw_lga["airport"], "LGA")
+            self.assertEqual([e["airport"] for e in aw_lga["airports"]], ["LGA"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            server.HUBS, server.HUB = orig_hubs, orig_hub
+            airport_wait.get_airport_wait = orig_wait
+            weather_alerts.get_faa_status = orig_faa
+            server.DEMO_MODE = orig_demo
+
 
     def test_pireps_sorted_strictly_newest_first_before_limit(self):
         # Mixed report kinds (urgent, turbulence, plain) arriving out of order, as from combined sources.

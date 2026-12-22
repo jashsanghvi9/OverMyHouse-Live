@@ -129,7 +129,9 @@ def infer_hub_flow(hub, wx_stations=None, aircraft=None):
     if code == "DFW":
         return infer_dfw_flow(wx_stations, aircraft)
     lat, lon = float(hub["lat"]), float(hub["lon"])
-    wind_dir, wind_kt = _first_wind(wx_stations)
+    icao = (hub.get("icao") or "").upper()
+    pref = tuple(x for x in (icao, f"K{code}" if len(code) == 3 else "", code) if x)
+    wind_dir, wind_kt = _first_wind(wx_stations, pref)
     rwy_hdg = hub.get("runway_hdg")
     if rwy_hdg is None:
         return {
@@ -230,14 +232,17 @@ def classify_hub_approach(lat, lon, alt, gs, track, vrate, hub=None, flow=None, 
     h_code = (hub.get("code") or "").upper()
     d_hub = _haversine_mi(h_lat, h_lon, lat, lon)
     brg_hub = _bearing(lat, lon, h_lat, h_lon)
-    direct_toward = track is not None and _angdiff(track, brg_hub) <= 45
+    known_hub = bool(h_code) and (route_to or "").upper() == h_code
 
     if ground or alt is None or track is None:
-        return {"d_dfw": d_hub, "toward_dfw": direct_toward, "landing_dfw": False, "eta_min": None, "phase": ""}
+        return {"d_dfw": d_hub, "toward_dfw": False, "landing_dfw": False, "eta_min": None, "phase": ""}
+
+    # Geometric-only inbound requires realistic local approach bounds (<=45 mi, <FL180) so high-altitude
+    # overflying cruise traffic (e.g. FL300+) is not falsely tagged as approaching a local hub.
+    direct_toward = _angdiff(track, brg_hub) <= 45 and (known_hub or (d_hub <= 45.0 and alt < 18000))
 
     desc_or_level = vrate is None or vrate <= 150
     descending = vrate is None or vrate < -150
-    known_hub = bool(h_code) and (route_to or "").upper() == h_code
 
     # Determine active landing heading (if runway flow is known)
     final_hdg = None

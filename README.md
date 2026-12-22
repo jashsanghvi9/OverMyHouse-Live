@@ -183,7 +183,7 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:3.0.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:3.1.0
 ```
 
 ### Option C: Unraid (Community Applications)
@@ -227,7 +227,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | :--- | :--- | :--- |
 | `HOME_LAT`, `HOME_LON` | *(required)* | Your home latitude and longitude (decimal degrees). |
 | `HOME_ELEV_M` | `200` | Home ground elevation in meters (improves Ceiling View & 3D Yard horizon angles). |
-| `HOME_AIRPORT_CODE` | *(optional)* | IATA or ICAO code of your city's main airport (e.g. `JFK`, `LHR`, `ORD`, `HND`, `BOM`, `SYD`). Auto-fills coordinates, name, and runway heading for **1,150+ global airports**, or set `none` / leave blank for pure home mode. |
+| `HOME_AIRPORT_CODE` | *(optional)* | IATA or ICAO code of your home airport — or a **comma-separated list of up to 5 local-metro airports within 60 miles of home** (e.g. `JFK,LGA,EWR`, `DFW,DAL`, `LHR,LGW`). Auto-fills coordinates, name, and runway heading for **1,150+ global airports**, or set `none` / leave blank for pure home mode. |
 | `HOME_AIRPORT_LAT`, `HOME_AIRPORT_LON` | *(auto)* | Optional coordinate overrides (only needed for small unlisted regional fields). |
 | `HOME_AIRPORT_NAME` | *(auto)* | Optional display name override for your home airport. |
 | `HOME_AIRPORT_RUNWAY_HDG` | *(auto)* | Optional primary runway heading override (`0`–`359`) for wind-based flow & extended approach corridors. |
@@ -313,9 +313,9 @@ When `LOCAL_ADSB_URL` is active, OverMyHouse automatically switches to a snappy 
 <summary><strong>Drive Time Source (Airport Pickup "Leave By" Countdown)</strong></summary>
 
 Open **Controls → Drive time source** in the UI to pick a source once (saved in `data/drive_config.json` with mode `0600`; tokens/keys are write-only and never returned by any endpoint):
-- **TomTom** *(recommended)* — live traffic with & without tolls (free tier: 20,000 req/month; refreshes pause after 30 min idle).
-- **Home Assistant** — reads two existing sensor entity IDs (e.g. Waze Travel Time).
-- **OSRM** — free keyless public routing estimate (no live traffic).
+- **TomTom** *(recommended)* — live traffic with & without tolls (free tier: 20,000 req/month; refreshes pause after 30 min idle; with multiple home airports, secondary hubs are fetched on demand only while an airborne watched flight targets them).
+- **Home Assistant** — reads two existing sensor entity IDs (e.g. Waze Travel Time) for the primary home airport (secondary hubs show a note on pickup cards instead of borrowing the primary airport's drive time).
+- **OSRM** — free keyless public routing estimate for all configured home airports (no live traffic).
 
 </details>
 

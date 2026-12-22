@@ -504,6 +504,7 @@ const Fpv = (() => {
 
   function drawAirports() {
     if (!st) return;
+    const hubCodes = new Set((Array.isArray(st.hubs) && st.hubs.length ? st.hubs : (st.hub ? [st.hub] : [])).map((h) => h && h.code).filter(Boolean));
     const list = [];
     for (const [code, a] of Object.entries(st.airports || {})) list.push({ code, name: a.name, lat: a.lat, lon: a.lon, elev_ft: 600 });
     for (const a of (st.nearby || [])) list.push(a);
@@ -515,10 +516,10 @@ const Fpv = (() => {
       const p = project(ae.az, Math.max(ae.el, 0.15)); if (!p) continue;
       if (p.x < -30 || p.x > W + 30 || p.y < 52 || p.y > H + 20) continue;
       ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.PI / 4);
-      const hubCode = (st && st.hub && st.hub.code) || 'HUB';
-      ctx.fillStyle = a.code === hubCode ? '#ffb347' : '#cfd8e6'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      const col = hubCodes.has(a.code) ? '#ffb347' : '#cfd8e6';
+      ctx.fillStyle = col; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
       ctx.fillRect(-4, -4, 8, 8); ctx.strokeRect(-4, -4, 8, 8); ctx.restore();
-      ctx.fillStyle = a.code === hubCode ? '#ffb347' : '#cfd8e6'; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
+      ctx.fillStyle = col; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
       ctx.font = `700 12.5px ${FF}`; ctx.fillText(a.code, p.x, p.y - 10);
       ctx.shadowBlur = 0;
     }

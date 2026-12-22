@@ -1065,6 +1065,283 @@ class PortabilityConfigTests(unittest.TestCase):
         )
         self.assertEqual(hub_custom["code"], "ZZZ")
 
+    def test_multi_home_airports_config_and_cap(self):
+        # Comma-separated IATA/ICAO mix with whitespace, duplicates, and unknown code
+        hubs, apts = S.build_hubs_config(
+            {"HOME_AIRPORT_CODE": " jfk , KLGA, ewr , KJFK , ZZZ "},
+            40.7128, -74.0060,
+        )
+        self.assertEqual([h["code"] for h in hubs], ["JFK", "LGA", "EWR"])
+        self.assertEqual(set(apts.keys()), {"JFK", "LGA", "EWR"})
+        self.assertEqual(hubs[0].get("icao"), "KJFK")
+        self.assertEqual(hubs[1].get("icao"), "KLGA")
+        self.assertEqual(hubs[2].get("icao"), "KEWR")
+
+        # Hard cap at MAX_HOME_AIRPORTS (5) when 6+ airports are within 60 mi
+        hubs6, apts6 = S.build_hubs_config(
+            {"HOME_AIRPORT_CODE": "LAX,BUR,LGB,SNA,ONT,SBD"},
+            34.0522, -118.2437,
+        )
+        self.assertEqual(len(hubs6), S.MAX_HOME_AIRPORTS)
+        self.assertEqual([h["code"] for h in hubs6], ["LAX", "BUR", "LGB", "SNA", "ONT"])
+        self.assertEqual(len(apts6), 5)
+
+        # 60-mile local-metro radius cap: DFW + DAL kept, OKC (>60 mi) dropped
+        hubs_local, apts_local = S.build_hubs_config(
+            {"HOME_AIRPORT_CODE": "DFW,DAL,OKC"},
+            33.1507, -96.8236,
+        )
+        self.assertEqual([h["code"] for h in hubs_local], ["DFW", "DAL"])
+        self.assertEqual(set(apts_local.keys()), {"DFW", "DAL"})
+
+        # All configured hubs >60 mi away -> clean fallback to no hub
+        hubs_far, apts_far = S.build_hubs_config(
+            {"HOME_AIRPORT_CODE": "OKC,AUS"},
+            33.1507, -96.8236,
+        )
+        self.assertEqual(hubs_far, [])
+        self.assertEqual(apts_far, {})
+        self.assertEqual(S.build_hub_config({"HOME_AIRPORT_CODE": "OKC"}, 33.1507, -96.8236), (None, {}))
+
+        # DFW + second airport (e.g. DAL) keeps both as hubs
+        hubs_tx, apts_tx = S.build_hubs_config(
+            {"HOME_AIRPORT_CODE": "DFW,DAL"},
+            32.8998, -97.0403,
+        )
+        self.assertEqual([h["code"] for h in hubs_tx], ["DFW", "DAL"])
+        self.assertEqual(set(apts_tx.keys()), {"DFW", "DAL"})
+
+        # Primary overrides apply only to the first hub
+        hubs_ovr, _ = S.build_hubs_config(
+            {"HOME_AIRPORT_CODE": "JFK,LGA", "HOME_AIRPORT_NAME": "Primary JFK"},
+            40.7128, -74.0060,
+        )
+        self.assertEqual(hubs_ovr[0]["name"], "Primary JFK")
+        self.assertNotEqual(hubs_ovr[1]["name"], "Primary JFK")
+
+        # metar_url() includes all configured hubs' ICAOs when >1 hub and METAR_STATIONS is unset
+        orig_hubs, orig_nearby, orig_metar = S.HUBS, S.NEARBY, S.METAR_STATIONS
+        try:
+            S.HUBS = hubs
+            S.NEARBY = []
+            S.METAR_STATIONS = []
+            url = S.metar_url()
+            self.assertIn("ids=KJFK,KLGA,KEWR", url)
+        finally:
+            S.HUBS, S.NEARBY, S.METAR_STATIONS = orig_hubs, orig_nearby, orig_metar
+
+        # /api/meta and /api/state expose hubs alongside primary hub
+        meta = S.build_meta()
+        self.assertIn("hubs", meta)
+        self.assertIn("hub_flows", meta)
+        self.assertIsInstance(meta["hubs"], list)
+        st = S.build_state(compact=True)
+        self.assertIn("hubs", st)
+        self.assertIn("hub_flows", st)
+        self.assertEqual(st["hubs"], meta["hubs"])
+
+    def test_multi_hub_flows_and_best_approach_classification(self):
+        hubs, _ = S.build_hubs_config({"HOME_AIRPORT_CODE": "JFK,LGA,EWR"}, 40.7128, -74.0060)
+        flows = S.infer_all_hub_flows(hubs)
+        self.assertEqual(set(flows.keys()), {"JFK", "LGA", "EWR"})
+        for code in ("JFK", "LGA", "EWR"):
+            self.assertIn("flow", flows[code])
+            self.assertIn("label", flows[code])
+
+        # Aircraft descending directly onto LGA (secondary hub) is tagged app_hub="LGA"
+        lga = hubs[1]
+        app_lga = S.classify_best_hub_approach(
+            lga["lat"] - 0.04, lga["lon"] - 0.04, 1500, 140, 45, -700,
+            hubs=hubs, flows=flows, route_to="LGA", ground=False,
+        )
+        self.assertTrue(app_lga["landing_dfw"])
+        self.assertEqual(app_lga["app_hub"], "LGA")
+
+        # Aircraft descending onto JFK (primary hub) is tagged app_hub="JFK"
+        jfk = hubs[0]
+        app_jfk = S.classify_best_hub_approach(
+            jfk["lat"] - 0.04, jfk["lon"] - 0.04, 1500, 140, 45, -700,
+            hubs=hubs, flows=flows, route_to="JFK", ground=False,
+        )
+        self.assertTrue(app_jfk["landing_dfw"])
+        self.assertEqual(app_jfk["app_hub"], "JFK")
+
+        # High cruise aircraft flying away from all hubs gets app_hub=None
+        app_far = S.classify_best_hub_approach(
+            41.5, -73.0, 36000, 470, 45, 0,
+            hubs=hubs, flows=flows, route_to="LHR", ground=False,
+        )
+        self.assertFalse(app_far["landing_dfw"])
+        self.assertFalse(app_far["toward_dfw"])
+        self.assertIsNone(app_far["app_hub"])
+
+        # Per-hub METAR wind preference: JFK and LGA pick their own station wind
+        wx_multi = {
+            "KJFK": {"wdir": 220, "wspd": 12},
+            "KLGA": {"wdir": 40, "wspd": 14},
+            "KEWR": {"wdir": 290, "wspd": 10},
+        }
+        flows_wx = S.infer_all_hub_flows(hubs, wx_multi)
+        self.assertEqual(flows_wx["JFK"]["wind_dir"], 220)
+        self.assertEqual(flows_wx["LGA"]["wind_dir"], 40)
+        self.assertEqual(flows_wx["EWR"]["wind_dir"], 290)
+
+        # watch_status uses ac["app_hub"] instead of hardcoding primary HUB["code"]
+        st_lbl, msg = S.watch_status(
+            {"query": "DAL123", "label": "Mom"},
+            {"ground": False, "d_home": 8.0, "alt": 3200, "gs": 160,
+             "landing_dfw": True, "toward_dfw": True, "eta_min": 5, "app_hub": "LGA"},
+        )
+        self.assertEqual(st_lbl, "landing")
+        self.assertIn("heading to LGA", msg)
+
+    def test_ground_and_high_altitude_cruise_not_tagged_as_approaching(self):
+        hubs, _ = S.build_hubs_config({"HOME_AIRPORT_CODE": "DFW,DAL"}, 33.1507, -96.8236)
+        flows = S.infer_all_hub_flows(hubs)
+
+        # Parked aircraft on ground at DFW / Addison with heading 0° (e.g. AAL568 DFW->CLT)
+        for lat, lon, rt_to in (
+            (32.8998, -97.0403, "CLT"),
+            (32.9686, -96.8364, None),
+            (32.8471, -96.8518, "DAL"),
+        ):
+            app_gnd = S.classify_best_hub_approach(
+                lat, lon, None, 0, 0, 0,
+                hubs=hubs, flows=flows, route_to=rt_to, ground=True,
+            )
+            self.assertFalse(app_gnd["toward_dfw"])
+            self.assertFalse(app_gnd["landing_dfw"])
+            self.assertEqual(app_gnd["phase"], "")
+            self.assertIsNone(app_gnd["app_hub"])
+
+        # High-altitude overflying cruise jets (FL350 / FL330) heading directly toward DFW/DAL
+        for alt in (35000, 33000):
+            app_hi = S.classify_best_hub_approach(
+                33.15, -97.04, alt, 460, 180, 0,
+                hubs=hubs, flows=flows, route_to=None, ground=False,
+            )
+            self.assertFalse(app_hi["toward_dfw"])
+            self.assertFalse(app_hi["landing_dfw"])
+            self.assertEqual(app_hi["phase"], "")
+            self.assertIsNone(app_hi["app_hub"])
+
+    def test_multi_hub_drive_time_and_leave_hint(self):
+        orig_hubs, orig_hub = S.HUBS, S.HUB
+        orig_drive = dict(S.drive)
+        orig_by_hub = dict(S.drive_by_hub)
+        try:
+            hubs, _ = S.build_hubs_config({"HOME_AIRPORT_CODE": "DFW,DAL"}, 33.1507, -96.8236)
+            S.HUBS, S.HUB = hubs, hubs[0]
+            S.drive.update(provider="none", source=None, traffic=False, tolls=None, no_tolls=None,
+                           plain=None, updated=None, last_attempt=None, last_error=None)
+            S.drive_by_hub.clear()
+
+            # OSRM refreshes primary (DFW) and secondary (DAL) with distinct drive times
+            cfg = S.drive_config_defaults()
+            cfg["provider"] = "osrm"
+            cfg["dest"] = {"lat": hubs[0]["lat"], "lon": hubs[0]["lon"]}
+            def fake_osrm(url, headers=None):
+                dest_part = url.split(";", 1)[-1]
+                secs = 2400.0 if str(hubs[1]["lon"]) in dest_part else 1500.0
+                return {"routes": [{"duration": secs}]}
+
+            now = time.time()
+            ok = S.drive_tick(cfg, now=now, get=fake_osrm)
+            self.assertTrue(ok)
+            dp = S.drive_public("tolls", now=now)
+            self.assertEqual(dp["use_min"], 25)
+            self.assertIn("by_hub", dp)
+            self.assertEqual(dp["by_hub"]["DFW"]["use_min"], 25)
+            self.assertEqual(dp["by_hub"]["DAL"]["use_min"], 40)
+
+            # Watched flight approaching DAL uses DAL's 40m drive time and omits DFW Terminal D/E guess
+            hit_dal = {"ground": False, "eta_min": 20, "callsign": "SWA100", "app_hub": "DAL"}
+            lh_dal = S.leave_hint({"query": "WN100"}, hit_dal, "tolls", rt={"from": "HOU", "to": "DAL"})
+            self.assertEqual(lh_dal["airport"], "DAL")
+            self.assertEqual(lh_dal["drive_min"], 40)
+            self.assertIsNone(lh_dal["terminal"])
+            self.assertEqual(lh_dal["leave_in_min"], 20 + 35 - 40)
+
+            # Watched flight approaching DFW uses DFW's 25m drive time and keeps DFW Terminal E guess for WN
+            hit_dfw = {"ground": False, "eta_min": 20, "callsign": "SWA200", "app_hub": "DFW"}
+            lh_dfw = S.leave_hint({"query": "WN200"}, hit_dfw, "tolls", rt={"from": "HOU", "to": "DFW"})
+            self.assertEqual(lh_dfw["airport"], "DFW")
+            self.assertEqual(lh_dfw["drive_min"], 25)
+            self.assertEqual(lh_dfw["terminal"], "E")
+            self.assertEqual(lh_dfw["leave_in_min"], 20 + 35 - 25)
+            self.assertIsNone(lh_dfw["drive_note"])
+
+            # Home Assistant provider: primary DFW works, secondary DAL does not borrow DFW time and explains why
+            S.drive.update(provider="home_assistant", source="home_assistant", traffic=True,
+                           tolls=22.0, no_tolls=28.0, plain=None, updated=now, last_attempt=now, last_error=None)
+            S.drive_by_hub.clear()
+            lh_ha_dal = S.leave_hint({"query": "WN100"}, hit_dal, "tolls", rt={"from": "HOU", "to": "DAL"})
+            self.assertIsNone(lh_ha_dal["drive_min"])
+            self.assertIsNone(lh_ha_dal["leave_by"])
+            self.assertEqual(lh_ha_dal["drive_note"], "No drive time for DAL with this provider")
+            lh_ha_dfw = S.leave_hint({"query": "WN200"}, hit_dfw, "tolls", rt={"from": "HOU", "to": "DFW"})
+            self.assertEqual(lh_ha_dfw["drive_min"], 22)
+            self.assertIsNone(lh_ha_dfw["drive_note"])
+
+            # TomTom gating + immediate fetch for newly watched airborne secondary hub (no primary refetch)
+            orig_load_watch = S.load_watch
+            orig_ac = dict(S.cache["aircraft"])
+            try:
+                cfg_tt = S.drive_config_defaults()
+                cfg_tt["provider"] = "tomtom"
+                cfg_tt["interval_min"] = 5
+                cfg_tt["tomtom"]["key"] = "test-key"
+                cfg_tt["dest"] = {"lat": hubs[0]["lat"], "lon": hubs[0]["lon"]}
+                tt_calls = []
+
+                def fake_tomtom(url, headers=None):
+                    tt_calls.append(url)
+                    secs = 2400.0 if f"{hubs[1]['lat']:.5f}" in url else 1500.0
+                    return {"routes": [{"summary": {"travelTimeInSeconds": secs}}]}
+
+                # 1) No active airborne watch (only a grounded watch at DAL): fetches ONLY primary DFW
+                S.load_watch = lambda: [{"id": "w1", "query": "WN100"}]
+                S.cache["aircraft"] = {
+                    "A1": {"hex": "A1", "callsign": "SWA100", "reg": "", "ground": True,
+                           "lat": hubs[1]["lat"], "lon": hubs[1]["lon"], "app_hub": "DAL"}
+                }
+                self.assertEqual(S._watched_secondary_hubs(), set())
+                self.assertTrue(S.drive_tick(cfg_tt, now=now, get=fake_tomtom, active_since=now))
+                self.assertEqual(len(tt_calls), 2)  # tolls + no_tolls for DFW only
+                self.assertNotIn("DAL", S.drive_by_hub)
+
+                # 2) Flight becomes airborne heading to DAL +60s later (inside 5-min interval):
+                #    fetches ONLY DAL immediately without refetching primary DFW
+                tt_calls.clear()
+                S.cache["aircraft"] = {
+                    "A1": {"hex": "A1", "callsign": "SWA100", "reg": "", "ground": False,
+                           "lat": hubs[1]["lat"] + 0.1, "lon": hubs[1]["lon"], "app_hub": "DAL"}
+                }
+                self.assertEqual(S._watched_secondary_hubs(), {"DAL"})
+                self.assertTrue(S.drive_tick(cfg_tt, now=now + 60, get=fake_tomtom, active_since=now + 60))
+                self.assertEqual(len(tt_calls), 2)  # tolls + no_tolls for DAL only
+                self.assertTrue(all(f"{hubs[1]['lat']:.5f}" in u for u in tt_calls))
+                self.assertEqual(S.drive_for_hub_min("DAL", "tolls", now=now + 60), 40)
+
+                # 3) Failing secondary-hub TomTom fetch records last_attempt and does NOT retry 15s later
+                S.drive_by_hub.pop("DAL", None)
+                fail_calls = []
+                def failing_dal(url, headers=None):
+                    fail_calls.append(url)
+                    raise OSError("429 rate limited")
+                self.assertFalse(S.drive_tick(cfg_tt, now=now + 70, get=failing_dal, active_since=now + 70))
+                self.assertEqual(len(fail_calls), 2)
+                fail_calls.clear()
+                self.assertFalse(S.drive_tick(cfg_tt, now=now + 85, get=failing_dal, active_since=now + 85))
+                self.assertEqual(len(fail_calls), 0)
+            finally:
+                S.load_watch = orig_load_watch
+                S.cache["aircraft"] = orig_ac
+        finally:
+            S.HUBS, S.HUB = orig_hubs, orig_hub
+            S.drive.clear(); S.drive.update(orig_drive)
+            S.drive_by_hub.clear(); S.drive_by_hub.update(orig_by_hub)
+
     def test_clean_start_empty_and_unwritable_data_dir(self):
         import http.client, threading
         from http.server import ThreadingHTTPServer

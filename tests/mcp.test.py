@@ -1579,6 +1579,79 @@ class McpV3PolishTests(unittest.TestCase):
         self.assertNotIn("watch_flight", names)
         self.assertNotIn("unwatch_flight", names)
 
+    def test_multi_hub_airport_status_wait_and_drive(self):
+        base_prov = _make_provider()
+        base_state = base_prov["get_state"]()
+        hubs = [
+            {"code": "JFK", "name": "John F. Kennedy Intl", "lat": 40.6413, "lon": -73.7781},
+            {"code": "LGA", "name": "LaGuardia", "lat": 40.7769, "lon": -73.8740},
+        ]
+        state = {
+            **base_state,
+            "hub": hubs[0],
+            "hubs": hubs,
+            "hub_flows": {
+                "JFK": {"flow": "south", "label": "RWY 22"},
+                "LGA": {"flow": "north", "label": "RWY 04"},
+            },
+            "drive": {
+                "source": "osrm", "traffic": False, "plain_min": 28, "use_min": 28, "pref": "tolls",
+                "by_hub": {
+                    "JFK": {"source": "osrm", "traffic": False, "plain_min": 28, "use_min": 28, "pref": "tolls"},
+                    "LGA": {"source": "osrm", "traffic": False, "plain_min": 19, "use_min": 19, "pref": "tolls"},
+                },
+            },
+        }
+        prov = {
+            **base_prov,
+            "get_state": lambda: state,
+            "get_airport_wait": lambda ap="": {
+                "ok": True, "supported": True, "airport": "JFK",
+                "summary": {"display": "10-20m", "level": "low", "open_checkpoints": 4, "total_checkpoints": 5},
+                "faa_alerts": [{"severity": "Severe", "headline": "JFK Ground Stop"}],
+                "airports": [
+                    {
+                        "ok": True, "supported": True, "airport": "JFK",
+                        "summary": {"display": "10-20m", "level": "low", "open_checkpoints": 4, "total_checkpoints": 5},
+                        "faa_alerts": [{"severity": "Severe", "headline": "JFK Ground Stop"}],
+                    },
+                    {
+                        "ok": True, "supported": True, "airport": "LGA",
+                        "summary": {"display": "5-10m", "level": "low", "open_checkpoints": 3, "total_checkpoints": 3},
+                        "faa_alerts": [],
+                    },
+                ],
+            },
+        }
+        res_st = self._call("get_airport_status", {}, prov)
+        txt_st = res_st["content"][0]["text"]
+        self.assertIn("Home hub airports (2)", txt_st)
+        self.assertIn("JFK", txt_st)
+        self.assertIn("LGA", txt_st)
+        self.assertIn("TSA security wait (LGA): 5-10m", txt_st)
+        sc = res_st["structuredContent"]
+        self.assertEqual([h["code"] for h in sc["hubs"]], ["JFK", "LGA"])
+        self.assertIn("LGA", sc["hub_flows"])
+        self.assertIn("LGA", sc["security_waits"])
+
+        res_wt = self._call("get_airport_wait_times", {}, prov)
+        txt_wt = res_wt["content"][0]["text"]
+        self.assertIn("Airport security & status for JFK:", txt_wt)
+        self.assertIn("Airport security & status for LGA:", txt_wt)
+
+        res_dr = self._call("get_drive_time", {}, prov)
+        self.assertIn("Other home airports: LGA: 19 min", res_dr["content"][0]["text"])
+
+        # Prompt autocomplete includes all configured home hubs first
+        _, comp = mcp_server.handle_jsonrpc(
+            {
+                "jsonrpc": "2.0", "id": 9, "method": "completion/complete",
+                "params": {"ref": {"type": "ref/prompt", "name": "dropoff_check"}, "argument": {"name": "airport", "value": ""}},
+            },
+            prov,
+        )
+        self.assertEqual(comp["result"]["completion"]["values"][:2], ["JFK", "LGA"])
+
 
 if __name__ == "__main__":
     unittest.main()

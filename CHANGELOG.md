@@ -4,6 +4,19 @@ All notable user-facing changes to **OverMyHouse (`OverMyHouse-Live`)** are docu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-22
+
+### Added
+- **Multiple Home Airports (`HOME_AIRPORT_CODE=JFK,LGA,EWR` — GitHub Issue #11):**
+  - Accepts up to **5** comma-separated IATA/ICAO airport codes within a **60-mile local-metro radius** of `HOME_LAT`/`HOME_LON` (skipping distant airports with a clear startup log warning).
+  - **Per-airport runway flows & approach tagging:** Infers runway flow per hub (`hub_flows`, preferring each hub's own METAR station wind), renders amber airport markers & flow labels across Map, Ceiling View, and 3D Yard, tags approaching aircraft with `app_hub`, and adapts HUD filter chips (`2–3` hubs show individual clickable chips; `4–5` hubs collapse cleanly into `Hubs`).
+  - **Multi-hub FAA NAS alerts & tabbed TSA security wait times:** Aggregates FAA Ground Stops/Delays across all configured hubs from one cached XML snapshot, shows per-airport HUD TSA chips, and adds a tabbed Security & Status modal with `⚠` alert badges.
+  - **Destination-aware pickup countdowns & drive times:** Tracks per-hub drive times (`by_hub`) for OSRM and quota-gated TomTom (secondary hubs fetched only when an airborne watched flight targets them), uses each watched flight's destination hub in `leave_hint`, and shows a clear note on `home_assistant` / legacy-file providers rather than borrowing primary drive time.
+  - **Multi-hub MCP server support:** `get_airport_status`, `get_airport_wait_times`, `get_weather_and_alerts`, `get_drive_time`, `overmyhouse://status/summary`, and `dropoff_check` autocomplete all cover every configured home airport.
+
+### Fixed
+- **Ground & high-altitude cruise false approach tagging:** Parked aircraft on the ground (`ground=True`, heading `0°`) and overflying FL180+ cruise jets are no longer falsely tagged as approaching a local hub.
+
 ## [3.0.0] - 2026-12-20
 
 ### Added
@@ -95,6 +108,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Initial public MIT release of **OverMyHouse (`OverMyHouse-Live`)**: Nocturne ATC flight radar map, Ceiling View projector mode, NWS NEXRAD weather radar, watched-flight airport pickup countdowns, Unraid Community Apps template, and hardened multi-arch (`amd64` + `arm64`) GHCR container with Sigstore provenance & SPDX SBOM attestations.
 
+[3.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.1.0
 [3.0.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.0.0
 [2.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.1.0
 [2.0.1]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.0.1

@@ -426,8 +426,9 @@ const Sky = (() => {
   function drawAirports() {
     if (!st) return;
     const hubCode = st.hub && st.hub.code ? st.hub.code : '';
+    const hubCodes = new Set((Array.isArray(st.hubs) ? st.hubs : []).map((h) => h && h.code).filter(Boolean));
     const list = [];
-    for (const [code, a] of Object.entries(st.airports || {})) if (code !== hubCode) list.push({ code, name: a.name, lat: a.lat, lon: a.lon, elev_ft: 600, weather: null });
+    for (const [code, a] of Object.entries(st.airports || {})) if (code !== hubCode) list.push({ code, name: a.name, lat: a.lat, lon: a.lon, elev_ft: 600, weather: null, isHub: hubCodes.has(code) });
     for (const a of (st.nearby || [])) list.push(a);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const a of list) {
@@ -441,12 +442,13 @@ const Sky = (() => {
       // nudge horizon airport labels slightly inward so they stay clear of compass letters
       const lx = x - (s.x / dist) * 20 * Math.max(0.85, u);
       const ly = y - (s.y / dist) * 20 * Math.max(0.85, u);
+      const col = a.isHub ? '#ffb347' : '#cfd8e6';
       ctx.save();
-      ctx.fillStyle = '#cfd8e6'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      ctx.fillStyle = col; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
       ctx.translate(x, y); ctx.rotate(Math.PI / 4);
       ctx.fillRect(-5 * u, -5 * u, 10 * u, 10 * u); ctx.strokeRect(-5 * u, -5 * u, 10 * u, 10 * u);
       ctx.restore();
-      ctx.fillStyle = '#cfd8e6'; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
+      ctx.fillStyle = col; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
       ctx.font = `700 ${Math.max(12, 16 * u)}px ${FF}`;
       ctx.fillText(a.code, lx, ly);
       if (a.weather && a.weather.flt) {

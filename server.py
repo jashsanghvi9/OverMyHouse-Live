@@ -315,7 +315,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/3.0.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/3.1.0 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -366,48 +366,99 @@ def lookup_world_airport(code):
     return dict(by_iata[iata]) if iata and iata in by_iata else None
 
 
-def build_hub_config(env, home_lat, home_lon):
-    """Build primary home-airport config from env vars (with 1-var lookup across 1,150+ world airports)."""
+MAX_HOME_AIRPORTS = 5
+MAX_HOME_AIRPORT_RADIUS_MI = 60.0
+
+
+def build_hubs_config(env, home_lat, home_lon):
+    """Build up to MAX_HOME_AIRPORTS local-metro home-airport configs (within 60 mi of home) from env vars.
+    HOME_AIRPORT_CODE accepts a single code or comma-separated IATA/ICAO codes (e.g. JFK,LGA,EWR).
+    Optional HOME_AIRPORT_LAT/LON/NAME/RUNWAY_HDG overrides apply to the first (primary) hub."""
     raw_code = (env.get("HOME_AIRPORT_CODE") or "").strip().upper()
     if raw_code in ("NONE", "OFF", "0", "FALSE"):
-        return None, {}
+        return [], {}
     if raw_code:
-        if raw_code in ("DFW", "KDFW") and not env.get("HOME_AIRPORT_LAT") and not env.get("HOME_AIRPORT_LON"):
-            return dict(dfw_flow.DFW_HUB), {
-                "DFW": (DFW_LAT, DFW_LON, "Dallas/Fort Worth"),
-                "DAL": (32.8471, -96.8518, "Dallas Love"),
-            }
-        preset = lookup_world_airport(raw_code)
-        lat_s = (env.get("HOME_AIRPORT_LAT") or "").strip()
-        lon_s = (env.get("HOME_AIRPORT_LON") or "").strip()
-        if lat_s and lon_s:
-            lat, lon = float(lat_s), float(lon_s)
-        elif preset is not None:
-            lat, lon = preset["lat"], preset["lon"]
-        else:
-            return None, {}
-        code = (preset["code"] if preset else raw_code)[:5]
-        name = (env.get("HOME_AIRPORT_NAME") or (preset["name"] if preset else code)).strip()[:60]
-        hdg_s = (env.get("HOME_AIRPORT_RUNWAY_HDG") or "").strip()
-        rwy_hdg = float(hdg_s) % 360.0 if hdg_s else (preset["runway_hdg"] if preset else None)
+        tokens = [t.strip() for t in raw_code.split(",") if t.strip()]
+        if not tokens or (len(tokens) == 1 and tokens[0] in ("NONE", "OFF", "0", "FALSE")):
+            return [], {}
         raw_elev = (env.get("HOME_ELEV_M") or "").strip()
         try:
             elev_m = float(raw_elev) if raw_elev else 200.0
             elev_ft = round(elev_m * 3.28084) if math.isfinite(elev_m) else 0
         except ValueError:
             elev_ft = 0
-        hub = {"code": code, "lat": lat, "lon": lon, "name": name, "runway_hdg": rwy_hdg, "elev_ft": elev_ft}
-        return hub, {hub["code"]: (lat, lon, name)}
+        lat_s = (env.get("HOME_AIRPORT_LAT") or "").strip()
+        lon_s = (env.get("HOME_AIRPORT_LON") or "").strip()
+        name_ovr = (env.get("HOME_AIRPORT_NAME") or "").strip()
+        hdg_s = (env.get("HOME_AIRPORT_RUNWAY_HDG") or "").strip()
+        hubs = []
+        seen = set()
+        airports = {}
+        for idx, tok in enumerate(tokens):
+            if len(hubs) >= MAX_HOME_AIRPORTS:
+                break
+            is_primary = (idx == 0)
+            if tok in ("DFW", "KDFW") and (not is_primary or (not lat_s and not lon_s)):
+                dist_mi = dfw_flow._haversine_mi(home_lat, home_lon, DFW_LAT, DFW_LON)
+                if dist_mi > MAX_HOME_AIRPORT_RADIUS_MI:
+                    log(f"HOME_AIRPORT_CODE: skipping DFW ({dist_mi:.0f} mi > {MAX_HOME_AIRPORT_RADIUS_MI:.0f} mi local-sky limit)")
+                    continue
+                hub = dict(dfw_flow.DFW_HUB)
+                hub["icao"] = "KDFW"
+                if is_primary and name_ovr:
+                    hub["name"] = name_ovr[:60]
+                if is_primary and hdg_s:
+                    hub["runway_hdg"] = float(hdg_s) % 360.0
+                if hub["code"] in seen:
+                    continue
+                seen.add(hub["code"])
+                hubs.append(hub)
+                airports[hub["code"]] = (hub["lat"], hub["lon"], hub["name"])
+                if len(tokens) == 1:
+                    airports["DAL"] = (32.8471, -96.8518, "Dallas Love")
+                continue
+            preset = lookup_world_airport(tok)
+            if is_primary and lat_s and lon_s:
+                lat, lon = float(lat_s), float(lon_s)
+            elif preset is not None:
+                lat, lon = preset["lat"], preset["lon"]
+            else:
+                continue
+            code = (preset["code"] if preset else tok)[:5]
+            dist_mi = dfw_flow._haversine_mi(home_lat, home_lon, lat, lon)
+            if dist_mi > MAX_HOME_AIRPORT_RADIUS_MI:
+                log(f"HOME_AIRPORT_CODE: skipping {code} ({dist_mi:.0f} mi > {MAX_HOME_AIRPORT_RADIUS_MI:.0f} mi local-sky limit)")
+                continue
+            if code in seen:
+                continue
+            name = (name_ovr if (is_primary and name_ovr) else (preset["name"] if preset else code)).strip()[:60]
+            rwy_hdg = (float(hdg_s) % 360.0) if (is_primary and hdg_s) else (preset["runway_hdg"] if preset else None)
+            hub = {"code": code, "lat": lat, "lon": lon, "name": name, "runway_hdg": rwy_hdg, "elev_ft": elev_ft}
+            if preset and preset.get("icao"):
+                hub["icao"] = preset["icao"]
+            seen.add(code)
+            hubs.append(hub)
+            airports[code] = (lat, lon, name)
+        return hubs, airports
     # No HOME_AIRPORT_CODE set: auto-enable DFW preset only when HOME_LAT/LON is in the DFW Metroplex
     if dfw_flow._haversine_mi(home_lat, home_lon, DFW_LAT, DFW_LON) <= 60.0:
-        return dict(dfw_flow.DFW_HUB), {
+        dfw = dict(dfw_flow.DFW_HUB)
+        dfw["icao"] = "KDFW"
+        return [dfw], {
             "DFW": (DFW_LAT, DFW_LON, "Dallas/Fort Worth"),
             "DAL": (32.8471, -96.8518, "Dallas Love"),
         }
-    return None, {}
+    return [], {}
 
 
-HUB, AIRPORTS = build_hub_config(os.environ, HOME_LAT, HOME_LON)
+def build_hub_config(env, home_lat, home_lon):
+    """Build primary home-airport config from env vars (backwards-compatible wrapper over build_hubs_config)."""
+    hubs, airports = build_hubs_config(env, home_lat, home_lon)
+    return (hubs[0] if hubs else None), airports
+
+
+HUBS, AIRPORTS = build_hubs_config(os.environ, HOME_LAT, HOME_LON)
+HUB = HUBS[0] if HUBS else None
 HELI_TYPES = {"R22", "R44", "R66", "B06", "B407", "B412", "B429", "B505", "B206", "B212", "B222", "EC30", "EC35", "EC45",
               "EC55", "AS50", "AS55", "AS65", "S76", "S92", "UH60", "H60", "AW09", "A109", "A119", "A139", "A169", "A189",
               "MD52", "MD60", "MD90", "H125", "H130", "H135", "H145", "H160", "H175", "H225", "BK17", "EXPL", "B47G", "CH47", "V22"}
@@ -472,7 +523,55 @@ state_cond = threading.Condition()
 state_ver = 0
 sse_clients = 0
 watch_life = {}      # watch_id -> {"saw_airborne": bool, "landed_at": float | None}
-dfw_flow_state = dfw_flow.infer_hub_flow(HUB)
+def infer_all_hub_flows(hubs, wx_stations=None, aircraft=None):
+    """Infer runway flow state for every configured home airport (keyed by hub code)."""
+    out = {}
+    for h in (hubs or ()):
+        code = h.get("code")
+        if code:
+            out[code] = dfw_flow.infer_hub_flow(h, wx_stations, aircraft)
+    return out
+
+
+hub_flows = infer_all_hub_flows(HUBS)
+dfw_flow_state = hub_flows.get(HUB["code"]) if HUB else None
+
+
+def classify_best_hub_approach(lat, lon, alt, gs, track, vr, hubs=None, flows=None, route_to=None, ground=False):
+    """Classify an aircraft's approach across all configured home airports and pick the best match."""
+    hlist = hubs if hubs is not None else HUBS
+    fmap = flows if flows is not None else hub_flows
+    if not hlist:
+        app = dfw_flow.classify_hub_approach(lat, lon, alt, gs, track, vr, hub=None, flow=None, route_to=route_to, ground=ground)
+        return {**app, "app_hub": None}
+    if len(hlist) == 1:
+        h = hlist[0]
+        app = dfw_flow.classify_hub_approach(
+            lat, lon, alt, gs, track, vr, hub=h, flow=fmap.get(h["code"]), route_to=route_to, ground=ground
+        )
+        return {**app, "app_hub": h["code"] if (app["landing_dfw"] or app["toward_dfw"]) else None}
+    rt_u = (route_to or "").strip().upper()
+    best_app, best_code, best_rank = None, None, None
+    primary_app = None
+    for idx, h in enumerate(hlist):
+        code = h["code"]
+        app = dfw_flow.classify_hub_approach(
+            lat, lon, alt, gs, track, vr, hub=h, flow=fmap.get(code), route_to=route_to, ground=ground
+        )
+        if idx == 0:
+            primary_app = app
+        d = app["d_dfw"] if app["d_dfw"] is not None else 9999.0
+        rank = (
+            1 if app["landing_dfw"] else 0,
+            1 if (rt_u and rt_u == code) else 0,
+            1 if app["toward_dfw"] else 0,
+            -d,
+        )
+        if best_rank is None or rank > best_rank:
+            best_rank, best_app, best_code = rank, app, code
+    if best_app and (best_app["landing_dfw"] or best_app["toward_dfw"]):
+        return {**best_app, "app_hub": best_code}
+    return {**(primary_app or best_app), "app_hub": None}
 cache = {"t": 0.0, "source": None, "ok": False, "aircraft": {}, "error": None}
 sdr_stats = {
     "prev_msgs": None, "prev_t": 0.0, "msg_rate": None,
@@ -598,8 +697,11 @@ def norm_ac(raw, flow=None, route_to=None):
     track = raw.get("track", raw.get("true_heading"))
     vr = raw.get("baro_rate", raw.get("geom_rate"))
     d_home = haversine_mi(HOME_LAT, HOME_LON, lat, lon)
-    active_flow = flow if flow is not None else dfw_flow_state
-    app = dfw_flow.classify_hub_approach(lat, lon, alt, gs, track, vr, hub=HUB, flow=active_flow, route_to=route_to, ground=ground)
+    if flow is not None and HUB:
+        active_flows = {**hub_flows, HUB["code"]: flow}
+    else:
+        active_flows = hub_flows
+    app = classify_best_hub_approach(lat, lon, alt, gs, track, vr, hubs=HUBS, flows=active_flows, route_to=route_to, ground=ground)
     callsign = (raw.get("flight") or "").strip()
     reg = raw.get("r") or ""
     ac_type = raw.get("t") or ""
@@ -627,7 +729,7 @@ def norm_ac(raw, flow=None, route_to=None):
         "vrate": int(vr) if isinstance(vr, (int, float)) else None,
         "d_home": round(d_home, 1), "d_dfw": round(app["d_dfw"], 1) if app["d_dfw"] is not None else None,
         "toward_dfw": app["toward_dfw"], "landing_dfw": app["landing_dfw"],
-        "dfw_phase": app["phase"], "eta_min": app["eta_min"],
+        "dfw_phase": app["phase"], "eta_min": app["eta_min"], "app_hub": app.get("app_hub"),
         "seen_pos": raw.get("seen_pos", 0) or 0,
     }
 
@@ -1080,6 +1182,55 @@ def read_legacy_drive_file():
 
 
 DRIVE_FETCHERS = {"home_assistant": fetch_drive_ha, "tomtom": fetch_drive_tomtom, "osrm": fetch_drive_osrm}
+drive_by_hub = {}   # hub code -> drive dict for multi-hub drive times
+
+
+def _watched_secondary_hubs():
+    """Return set of secondary hub codes currently targeted by an active airborne watched flight."""
+    if len(HUBS) <= 1:
+        return set()
+    sec_codes = {h["code"] for h in HUBS[1:] if h.get("code")}
+    if not sec_codes:
+        return set()
+    wanted = set()
+    with lock:
+        ac = dict(cache["aircraft"])
+    for item in load_watch():
+        hit = match_local(candidates(item["query"]), ac)
+        if not hit or hit.get("ground"):
+            continue   # never spend metered TomTom calls on flights not airborne or already landed
+        if hit.get("app_hub") in sec_codes:
+            wanted.add(hit["app_hub"])
+            continue
+        cs = hit.get("callsign") or callsign_of_query(item["query"])
+        rg = hit.get("reg") or ""
+        rt = resolve_route(cs, rg, hit["lat"], hit["lon"])
+        rt_to = (rt.get("to") or "").upper() if rt else ""
+        if rt_to in sec_codes:
+            wanted.add(rt_to)
+    return wanted
+
+
+def _fetch_secondary_hubs(cfg, targets, now, get):
+    prov = cfg["provider"]
+    fetched_any = False
+    for h in targets:
+        code = h.get("code")
+        if not code or h.get("lat") is None or h.get("lon") is None:
+            continue
+        prev = drive_by_hub.get(code) or {}
+        drive_by_hub[code] = {**prev, "provider": prov, "last_attempt": now}
+        sub_cfg = {**cfg, "dest": {"lat": h["lat"], "lon": h["lon"]}}
+        try:
+            sub_new, sub_warn = DRIVE_FETCHERS[prov](sub_cfg, get)
+            drive_by_hub[code] = {**sub_new, "provider": prov, "updated": now, "last_attempt": now, "last_error": sub_warn}
+            fetched_any = True
+        except Exception as e:
+            secrets = (cfg["ha"]["token"], cfg["tomtom"]["key"])
+            err = _safe_err(e, secrets)
+            drive_by_hub[code]["last_error"] = err
+            log(f"drive: {prov} refresh for {code} failed ({err}); keeping last good values")
+    return fetched_any
 
 
 def drive_tick(cfg, now=None, get=None, active_since=None):
@@ -1089,6 +1240,7 @@ def drive_tick(cfg, now=None, get=None, active_since=None):
     if prov != drive["provider"]:
         drive.update(provider=prov, source=None, traffic=False, tolls=None, no_tolls=None, plain=None,
                      updated=None, last_attempt=None, last_error=None)
+        drive_by_hub.clear()
         log(f"drive: provider {prov}")
     if prov == "none":
         new = read_legacy_drive_file()
@@ -1096,21 +1248,40 @@ def drive_tick(cfg, now=None, get=None, active_since=None):
             drive.update(new, last_error=None)
         drive["last_attempt"] = now
         return False
-    if drive["last_attempt"] and now - drive["last_attempt"] < cfg["interval_min"] * 60:
-        return False
+    interval_sec = cfg["interval_min"] * 60
     if (prov == "tomtom" and drive["updated"] and active_since is not None
             and now - active_since > DRIVE_IDLE_SEC):
         return False   # nobody is looking; save the metered free tier
+    if drive["last_attempt"] and now - drive["last_attempt"] < interval_sec:
+        # Between primary ticks, fetch any newly watched secondary hub not attempted within interval_sec
+        if len(HUBS) > 1 and prov == "tomtom":
+            watched_sec = _watched_secondary_hubs()
+            missing = [
+                h for h in HUBS[1:]
+                if h.get("code") in watched_sec
+                and not (drive_by_hub.get(h["code"], {}).get("last_attempt") and now - drive_by_hub[h["code"]]["last_attempt"] < interval_sec)
+            ]
+            if missing:
+                return _fetch_secondary_hubs(cfg, missing, now, get)
+        return False
     drive["last_attempt"] = now
+    ok = False
     try:
         new, warn = DRIVE_FETCHERS[prov](cfg, get)
         drive.update(new, updated=now, last_error=warn)
-        return True
+        if HUB and HUB.get("code"):
+            drive_by_hub[HUB["code"]] = dict(drive)
+        ok = True
     except Exception as e:
         secrets = (cfg["ha"]["token"], cfg["tomtom"]["key"])
         drive["last_error"] = _safe_err(e, secrets)
         log(f"drive: {prov} refresh failed ({drive['last_error']}); keeping last good values")
-        return False
+    # Secondary hubs: refresh all for free OSRM; for metered TomTom, only when an airborne watched flight targets that hub
+    if len(HUBS) > 1 and prov in ("tomtom", "osrm"):
+        sec_targets = HUBS[1:] if prov == "osrm" else [h for h in HUBS[1:] if h["code"] in _watched_secondary_hubs()]
+        if sec_targets:
+            _fetch_secondary_hubs(cfg, sec_targets, now, get)
+    return ok
 
 
 def drive_loop():
@@ -1132,19 +1303,51 @@ def drive_status():
             "last_attempt": drive["last_attempt"], "last_error": drive["last_error"]}
 
 
-def drive_public(pref, now=None):
-    now = now or time.time()
-    fresh = bool(drive["updated"]) and now - drive["updated"] < max(DRIVE_STALE_SEC, 4 * 60 * load_drive_config()["interval_min"])
-    t, n, p = (drive["tolls"], drive["no_tolls"], drive["plain"]) if fresh else (None, None, None)
+def _format_drive_entry(entry, pref, now, max_age):
+    fresh = bool(entry.get("updated")) and now - entry["updated"] < max_age
+    t, n, p = (entry.get("tolls"), entry.get("no_tolls"), entry.get("plain")) if fresh else (None, None, None)
     use = (t if pref == "tolls" else n)
     if use is None:
         use = n if t is None else t
     if use is None:
         use = p
-    return {"source": drive["source"] if fresh else None, "traffic": bool(drive["traffic"]) and fresh,
+    return {"source": entry.get("source") if fresh else None, "traffic": bool(entry.get("traffic")) and fresh,
             "tolls_min": None if t is None else round(t), "no_tolls_min": None if n is None else round(n),
             "plain_min": None if p is None else round(p), "use_min": None if use is None else round(use),
-            "pref": pref, "age_s": None if not drive["updated"] else round(now - drive["updated"])}
+            "pref": pref, "age_s": None if not entry.get("updated") else round(now - entry["updated"])}
+
+
+def drive_public(pref, now=None):
+    now = now or time.time()
+    max_age = max(DRIVE_STALE_SEC, 4 * 60 * load_drive_config()["interval_min"])
+    out = _format_drive_entry(drive, pref, now, max_age)
+    if len(HUBS) > 1:
+        by_hub = {}
+        for h in HUBS:
+            c = h.get("code")
+            if not c:
+                continue
+            ent = drive_by_hub.get(c) or (drive if HUB and c == HUB.get("code") else None)
+            if ent:
+                fmt = _format_drive_entry(ent, pref, now, max_age)
+                if fmt["use_min"] is not None:
+                    by_hub[c] = fmt
+        if by_hub:
+            out["by_hub"] = by_hub
+    return out
+
+
+def drive_for_hub_min(hub_code, pref, now=None):
+    """Return usable drive time in minutes for a specific hub code (or primary hub when unset)."""
+    now = now or time.time()
+    max_age = max(DRIVE_STALE_SEC, 4 * 60 * load_drive_config()["interval_min"])
+    code = (hub_code or "").upper()
+    primary_code = (HUB["code"] if HUB else "").upper()
+    if code and code in drive_by_hub:
+        return _format_drive_entry(drive_by_hub[code], pref, now, max_age)["use_min"]
+    if not code or code == primary_code:
+        return _format_drive_entry(drive, pref, now, max_age)["use_min"]
+    return None
 
 
 US_CARRIERS = {"AA", "UA", "DL", "WN", "NK", "F9", "B6", "AS", "HA", "G4", "SY", "OO", "YX", "MQ", "9E", "QX", "YV",
@@ -1164,16 +1367,29 @@ def carrier_of(query):
     return None
 
 
-def leave_hint(item, hit, pref):
+def leave_hint(item, hit, pref, rt=None):
     """Leave-by = landing ETA + time to deplane/bags - drive time. International: 60 min, otherwise 35."""
     car = carrier_of(item["query"]) or (carrier_of(hit["callsign"]) if hit and hit.get("callsign") else None)
     intl = bool(car) and car not in US_CARRIERS
-    is_dfw = bool(HUB and HUB.get("code") == "DFW")
+    rt_to = (rt.get("to") or "").upper() if isinstance(rt, dict) else ""
+    hub_codes = {h["code"] for h in HUBS if h.get("code")}
+    target_code = (
+        (hit.get("app_hub") if hit else None)
+        or (rt_to if rt_to in hub_codes else None)
+        or (HUB["code"] if HUB else "")
+    )
+    is_dfw = target_code == "DFW"
     terminal = ("D" if car in TERMINAL_D else "E" if car in TERMINAL_E else None) if is_dfw else None
     out = {"intl": intl, "terminal": terminal, "buffer_min": 60 if intl else 35,
-           "leave_by": None, "leave_in_min": None, "drive_min": None}
-    dm = drive_public(pref)["use_min"]
-    if hit is None or hit["ground"] or hit["eta_min"] is None or dm is None:
+           "leave_by": None, "leave_in_min": None, "drive_min": None, "airport": target_code or None,
+           "drive_note": None}
+    dm = drive_for_hub_min(target_code, pref)
+    if hit is None or hit["ground"] or hit["eta_min"] is None:
+        return out
+    if dm is None:
+        primary_code = (HUB["code"] if HUB else "").upper()
+        if target_code and primary_code and target_code != primary_code and drive.get("source") in ("home_assistant", "file"):
+            out["drive_note"] = f"No drive time for {target_code} with this provider"
         return out
     leave_in = hit["eta_min"] + out["buffer_min"] - dm
     out.update(drive_min=dm, leave_in_min=leave_in, leave_by=int(time.time() + leave_in * 60))
@@ -1260,7 +1476,7 @@ def watch_status(item, ac):
         bits.append(fmt_ft(ac["alt"]))
     if ac["gs"] is not None:
         bits.append(f"{ac['gs']} kt")
-    hub_code = HUB["code"] if HUB else ""
+    hub_code = (ac.get("app_hub") if ac else None) or (HUB["code"] if HUB else "")
     if hub_code and (ac["landing_dfw"] or ac["toward_dfw"]):
         bits.append(f"heading to {hub_code}")
         if ac["eta_min"] is not None:
@@ -1694,8 +1910,9 @@ def refresh(force=False):
             for hx in [h for h, d in trails.items() if done_t - d[-1][2] > 900]:
                 del trails[hx]
             record_overhead(ac, done_t)
-            global dfw_flow_state
-            dfw_flow_state = dfw_flow.infer_hub_flow(HUB, wx["stations"], ac.values())
+            global dfw_flow_state, hub_flows
+            hub_flows = infer_all_hub_flows(HUBS, wx["stations"], ac.values())
+            dfw_flow_state = hub_flows.get(HUB["code"]) if HUB else None
         poll_done.set()
         notify_state()
 
@@ -2354,6 +2571,11 @@ def metar_url():
         m = a.get("metar")
         if m and m not in ids:
             ids.append(m)
+    if ids or len(HUBS) > 1:
+        for h in HUBS:
+            icao = h.get("icao")
+            if icao and icao not in ids:
+                ids.append(icao)
     if ids:
         return "https://aviationweather.gov/api/data/metar?ids=" + ",".join(ids) + "&format=json"
     # Auto-discover METAR stations around general area (~10 km rounded) anywhere on Earth
@@ -2364,7 +2586,7 @@ def metar_url():
 
 
 def refresh_wx():
-    global dfw_flow_state
+    global dfw_flow_state, hub_flows
     try:
         _, data = http_pool.POOL.request_json(
             metar_url(),
@@ -2377,7 +2599,8 @@ def refresh_wx():
                 st[p["station"]] = p
         wx["stations"] = st
         with lock:
-            dfw_flow_state = dfw_flow.infer_hub_flow(HUB, wx["stations"], cache["aircraft"].values())
+            hub_flows = infer_all_hub_flows(HUBS, wx["stations"], cache["aircraft"].values())
+            dfw_flow_state = hub_flows.get(HUB["code"]) if HUB else None
     except Exception as e:
         log(f"metar failed ({type(e).__name__})")
     finally:
@@ -2500,6 +2723,7 @@ def build_meta():
     return {
         "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
         "hub": HUB,
+        "hubs": HUBS,
         "read_only": bool(READ_ONLY or DEMO_MODE),
         "demo_mode": DEMO_MODE,
         "tail_view_enabled": tail_view_enabled(),
@@ -2511,6 +2735,7 @@ def build_meta():
         "airports": {k: {"lat": v[0], "lon": v[1], "name": v[2]} for k, v in AIRPORTS.items()},
         "nearby": nearby_public(),
         "dfw_flow": dfw_flow_state,
+        "hub_flows": hub_flows,
         "default_radius_mi": DEFAULT_RADIUS_MI, "max_radius_mi": FETCH_RADIUS_MI,
         "overhead_radius_mi": OVERHEAD_RADIUS_MI,
     }
@@ -2544,8 +2769,8 @@ def build_state(compact=False):
     now = time.time()
     with lock:
         ac = cache["aircraft"]
-        flow = dfw_flow_state
-        hub_code = HUB["code"] if HUB else ""
+        flows_snap = dict(hub_flows)
+        hubs_by_code = {h["code"]: h for h in HUBS}
         watched = []
         hexes = set()
         watch_items = load_watch()
@@ -2559,20 +2784,25 @@ def build_state(compact=False):
             rg = (hit or {}).get("reg") or ""
             lat, lon = (hit["lat"], hit["lon"]) if hit else (HOME_LAT, HOME_LON)
             rt = resolve_route(cs, rg, lat, lon)
-            if hit is not None and hub_code and rt and rt.get("to") == hub_code and not hit.get("landing_dfw"):
+            rt_to = (rt.get("to") or "").upper() if rt else ""
+            if hit is not None and rt_to in hubs_by_code and (not hit.get("landing_dfw") or hit.get("app_hub") != rt_to):
+                target_hub = hubs_by_code[rt_to]
                 app = dfw_flow.classify_hub_approach(
                     hit["lat"], hit["lon"], hit["alt"], hit["gs"], hit["track"], hit["vrate"],
-                    hub=HUB, flow=flow, route_to=hub_code, ground=hit["ground"]
+                    hub=target_hub, flow=flows_snap.get(rt_to), route_to=rt_to, ground=hit["ground"]
                 )
-                hit = {**hit, "toward_dfw": app["toward_dfw"], "landing_dfw": app["landing_dfw"],
-                       "dfw_phase": app["phase"], "eta_min": app["eta_min"]}
+                hit = {**hit,
+                       "d_dfw": round(app["d_dfw"], 1) if app["d_dfw"] is not None else None,
+                       "toward_dfw": app["toward_dfw"], "landing_dfw": app["landing_dfw"],
+                       "dfw_phase": app["phase"], "eta_min": app["eta_min"],
+                       "app_hub": rt_to if (app["landing_dfw"] or app["toward_dfw"]) else None}
             status, msg = watch_status(item, hit)
             landed_min, stale = _update_watch_life(item, hit, now)
             if hit:
                 hexes.add(hit["hex"])
             ga, hint = attach_ga(hit) if hit else (routes_lib.is_ga(cs, rg), None)
             watched.append({**item, "status": status, "message": msg, "hex": hit["hex"] if hit else None,
-                            "eta_min": hit["eta_min"] if hit else None, **leave_hint(item, hit, pref),
+                            "eta_min": hit["eta_min"] if hit else None, **leave_hint(item, hit, pref, rt=rt),
                             "route": rt, "ga": ga, "hint": hint,
                             "owner": resolve_owner(hit["hex"], auto=True) if hit else None,
                             "dfw_phase": (hit or {}).get("dfw_phase") or "",
@@ -2593,19 +2823,24 @@ def build_state(compact=False):
             auto_own = owners_lib.should_auto_lookup({**a, "ga": ga, "watched": is_w}, OVERHEAD_RADIUS_MI)
             owner = resolve_owner(a["hex"], auto=auto_own)
             item_out = {**a, "trail": t, "watched": is_w, "route": rt, "ga": ga, "hint": hint, "owner": owner}
-            if hub_code and rt and rt.get("to") == hub_code and not a.get("landing_dfw"):
+            rt_to = (rt.get("to") or "").upper() if rt else ""
+            if rt_to in hubs_by_code and (not a.get("landing_dfw") or a.get("app_hub") != rt_to):
+                target_hub = hubs_by_code[rt_to]
                 app = dfw_flow.classify_hub_approach(
                     a["lat"], a["lon"], a["alt"], a["gs"], a["track"], a["vrate"],
-                    hub=HUB, flow=flow, route_to=hub_code, ground=a["ground"]
+                    hub=target_hub, flow=flows_snap.get(rt_to), route_to=rt_to, ground=a["ground"]
                 )
-                item_out.update(toward_dfw=app["toward_dfw"], landing_dfw=app["landing_dfw"],
-                                dfw_phase=app["phase"], eta_min=app["eta_min"])
+                item_out.update(d_dfw=round(app["d_dfw"], 1) if app["d_dfw"] is not None else None,
+                                toward_dfw=app["toward_dfw"], landing_dfw=app["landing_dfw"],
+                                dfw_phase=app["phase"], eta_min=app["eta_min"],
+                                app_hub=rt_to if (app["landing_dfw"] or app["toward_dfw"]) else None)
             out.append(item_out)
         state = {
             "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
-            "hub": HUB, "read_only": bool(READ_ONLY or DEMO_MODE), "demo_mode": DEMO_MODE, "units": UNITS,
+            "hub": HUB, "hubs": HUBS, "read_only": bool(READ_ONLY or DEMO_MODE), "demo_mode": DEMO_MODE, "units": UNITS,
             "settings": settings, "drive": drive_public(pref),
             "dfw_flow": dfw_flow_state,
+            "hub_flows": flows_snap,
             "default_radius_mi": DEFAULT_RADIUS_MI, "max_radius_mi": FETCH_RADIUS_MI,
             "overhead_radius_mi": OVERHEAD_RADIUS_MI,
             "source": cache["source"], "feed_ok": cache["ok"], "feed_error": cache["error"],
@@ -2845,7 +3080,7 @@ class H(BaseHTTPRequestHandler):
                 "overhead_count": ovr_n, "route_cache_size": rt_n, "route_queue_size": rq_n,
                 "owner_cache_size": ow_n, "owner_queue_size": oq_n,
                 "sse_clients": sse_clients, "dfw_flow": dfw_flow_state["flow"] if dfw_flow_state else None,
-                "hub": HUB["code"] if HUB else None, "read_only": bool(READ_ONLY or DEMO_MODE), "units": UNITS,
+                "hub": HUB["code"] if HUB else None, "hubs": [h["code"] for h in HUBS], "read_only": bool(READ_ONLY or DEMO_MODE), "units": UNITS,
                 "radar_default": RADAR_DEFAULT,
                 "local_adsb": bool(LOCAL_ADSB_URL), "local_adsb_only": LOCAL_ADSB_ONLY,
                 "adsb_lol_key_set": bool(ADSB_LOL_API_KEY),
@@ -2879,25 +3114,49 @@ class H(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(query)
             hub_code = HUB["code"] if HUB else ""
             req_ap = "" if DEMO_MODE else (qs.get("airport") or [""])[0]
-            ap_code = airport_wait_lib.normalize_airport_code(req_ap) or hub_code
+            norm_req = airport_wait_lib.normalize_airport_code(req_ap)
+            if norm_req:
+                return self.js(200, weather_alerts_lib.get_weather_bundle(
+                    HOME_LAT, HOME_LON, airport_code=norm_req, ua=UA,
+                ))
+            hub_codes = [h["code"] for h in HUBS if h.get("code")]
             return self.js(200, weather_alerts_lib.get_weather_bundle(
-                HOME_LAT, HOME_LON, airport_code=ap_code, ua=UA,
+                HOME_LAT, HOME_LON, airport_code=hub_code, airport_codes=hub_codes or None, ua=UA,
             ))
         if path == "/api/airport-wait":
             last_activity = time.time()
             qs = urllib.parse.parse_qs(query)
             hub_code = HUB["code"] if HUB else ""
-            req_code = "" if DEMO_MODE else (qs.get("code") or [""])[0]
-            ap_code = airport_wait_lib.normalize_airport_code(req_code) or hub_code
-            data = airport_wait_lib.get_airport_wait(ap_code, ua=UA)
-            if ap_code:
-                faa = weather_alerts_lib.get_faa_status(ap_code, ua=UA)
-                data["faa_alerts"] = faa.get("alerts") or []
-                data["faa_ok"] = bool(faa.get("ok"))
-            else:
-                data["faa_alerts"] = []
-                data["faa_ok"] = True
-            return self.js(200, data)
+            req_raw = "" if DEMO_MODE else ((qs.get("code") or qs.get("airport") or [""])[0])
+            req_norm = airport_wait_lib.normalize_airport_code(req_raw)
+            if req_norm or len(HUBS) <= 1:
+                ap_code = req_norm or hub_code
+                data = airport_wait_lib.get_airport_wait(ap_code, ua=UA)
+                if ap_code:
+                    faa = weather_alerts_lib.get_faa_status(ap_code, ua=UA)
+                    data["faa_alerts"] = faa.get("alerts") or []
+                    data["faa_ok"] = bool(faa.get("ok"))
+                else:
+                    data["faa_alerts"] = []
+                    data["faa_ok"] = True
+                if ap_code:
+                    data["airports"] = [dict(data)]
+                return self.js(200, data)
+            # Multi-hub default: fetch TSA wait + FAA status for each configured home airport
+            hub_codes = [h["code"] for h in HUBS if h.get("code")]
+            faa_all = weather_alerts_lib.get_faa_status(airport_codes=hub_codes, ua=UA)
+            faa_by_ap = faa_all.get("by_airport") or {}
+            faa_ok = bool(faa_all.get("ok"))
+            entries = []
+            for code in hub_codes:
+                item = airport_wait_lib.get_airport_wait(code, ua=UA)
+                faa_key = weather_alerts_lib._norm_faa_code(code)
+                item["faa_alerts"] = list(faa_by_ap.get(faa_key) or [])
+                item["faa_ok"] = faa_ok
+                entries.append(item)
+            primary = dict(entries[0]) if entries else {"ok": True, "airport": "", "supported": False, "faa_alerts": [], "faa_ok": True}
+            primary["airports"] = entries
+            return self.js(200, primary)
         if path == "/api/aviation-wx":
             last_activity = time.time()
             qs = urllib.parse.parse_qs(query)
@@ -3103,20 +3362,41 @@ class H(BaseHTTPRequestHandler):
         hub_code = HUB["code"] if HUB else ""
 
         def _mcp_weather(req_ap=""):
-            ap = hub_code if DEMO_MODE else (airport_wait_lib.normalize_airport_code(req_ap) or hub_code)
-            return weather_alerts_lib.get_weather_bundle(HOME_LAT, HOME_LON, airport_code=ap, ua=UA)
+            req_norm = "" if DEMO_MODE else airport_wait_lib.normalize_airport_code(req_ap)
+            if req_norm:
+                return weather_alerts_lib.get_weather_bundle(HOME_LAT, HOME_LON, airport_code=req_norm, ua=UA)
+            hub_codes = [h["code"] for h in HUBS if h.get("code")]
+            return weather_alerts_lib.get_weather_bundle(
+                HOME_LAT, HOME_LON, airport_code=hub_code, airport_codes=hub_codes or None, ua=UA,
+            )
 
         def _mcp_wait(req_ap=""):
-            ap = hub_code if DEMO_MODE else (airport_wait_lib.normalize_airport_code(req_ap) or hub_code)
-            data = airport_wait_lib.get_airport_wait(ap, ua=UA)
-            if ap:
-                faa = weather_alerts_lib.get_faa_status(ap, ua=UA)
-                data["faa_alerts"] = faa.get("alerts") or []
-                data["faa_ok"] = bool(faa.get("ok"))
-            else:
-                data["faa_alerts"] = []
-                data["faa_ok"] = True
-            return data
+            req_norm = "" if DEMO_MODE else airport_wait_lib.normalize_airport_code(req_ap)
+            if req_norm or len(HUBS) <= 1:
+                ap = req_norm or hub_code
+                data = airport_wait_lib.get_airport_wait(ap, ua=UA)
+                if ap:
+                    faa = weather_alerts_lib.get_faa_status(ap, ua=UA)
+                    data["faa_alerts"] = faa.get("alerts") or []
+                    data["faa_ok"] = bool(faa.get("ok"))
+                else:
+                    data["faa_alerts"] = []
+                    data["faa_ok"] = True
+                return data
+            hub_codes = [h["code"] for h in HUBS if h.get("code")]
+            faa_all = weather_alerts_lib.get_faa_status(hub_code, airport_codes=hub_codes, ua=UA)
+            faa_by_ap = faa_all.get("by_airport") or {}
+            faa_ok = bool(faa_all.get("ok"))
+            entries = []
+            for code in hub_codes:
+                item = airport_wait_lib.get_airport_wait(code, ua=UA)
+                faa_key = weather_alerts_lib._norm_faa_code(code)
+                item["faa_alerts"] = list(faa_by_ap.get(faa_key) or [])
+                item["faa_ok"] = faa_ok
+                entries.append(item)
+            primary = dict(entries[0]) if entries else {"ok": True, "airport": "", "supported": False, "faa_alerts": [], "faa_ok": True}
+            primary["airports"] = entries
+            return primary
 
         def _mcp_aviation_wx(req_ap="", radius_mi=75.0):
             # Resolve 3-letter IATA (e.g. LHR -> EGLL) or 4-letter ICAO via the bundled world airport

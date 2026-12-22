@@ -22,7 +22,7 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "overmyhouse"
 SERVER_TITLE = "OverMyHouse Live Flight & Sky Radar"
-SERVER_VERSION = "3.0.0-mcp"
+SERVER_VERSION = "3.1.0-mcp"
 MAX_BODY_BYTES = 16384
 MAX_AIRSPACE_OFFSET_DEG = 3.0
 
@@ -1475,7 +1475,9 @@ def _tool_get_airport_status(args, provider):
     state = provider["get_state"]()
     wx_stations = provider["get_wx_stations"]() if provider.get("get_wx_stations") else {}
     hub = state.get("hub")
+    hubs = state.get("hubs") or ([hub] if hub else [])
     flow = state.get("dfw_flow")
+    hub_flows = state.get("hub_flows") or ({hub["code"]: flow} if hub and hub.get("code") and flow else {})
     ac_list = state.get("aircraft") or []
     airborne_n = sum(1 for a in ac_list if not a.get("ground"))
     approaching_n = sum(1 for a in ac_list if not a.get("ground") and a.get("landing_dfw"))
@@ -1483,7 +1485,18 @@ def _tool_get_airport_status(args, provider):
     sdr = state.get("sdr")
 
     lines = []
-    if hub:
+    if len(hubs) > 1:
+        names = ", ".join(f"{h.get('code')} ({h.get('name') or ''})" for h in hubs)
+        lines.append(f"Home hub airports ({len(hubs)}): {names}")
+        for h in hubs:
+            hc = h.get("code") or ""
+            hf = hub_flows.get(hc)
+            n_h = sum(1 for a in ac_list if not a.get("ground") and a.get("landing_dfw") and (a.get("app_hub") or (hub or {}).get("code")) == hc)
+            if hf:
+                lines.append(f"- {hc}: flow={hf.get('flow')} ({hf.get('label') or ''}), {n_h} approaching/landing")
+            else:
+                lines.append(f"- {hc}: {n_h} approaching/landing")
+    elif hub:
         lines.append(f"Home hub airport: {hub.get('code')} ({hub.get('name') or ''})")
         if flow:
             lines.append(f"Runway flow: {flow.get('flow')} ({flow.get('label') or ''}) — {approaching_n} aircraft approaching/landing")
@@ -1510,31 +1523,48 @@ def _tool_get_airport_status(args, provider):
                 bits.append(str(w["clouds"]))
             lines.append(f"- {sta}: " + ", ".join(bits) if bits else f"- {sta}: available")
 
-    if isinstance(drive, dict) and (drive.get("tolls_min") is not None or drive.get("no_tolls_min") is not None):
-        lines.append(
-            f"Airport drive time ({drive.get('source') or 'configured'}): "
-            f"tolls={drive.get('tolls_min')} min, no_tolls={drive.get('no_tolls_min')} min"
-        )
+    if isinstance(drive, dict) and (drive.get("tolls_min") is not None or drive.get("no_tolls_min") is not None or drive.get("plain_min") is not None):
+        if drive.get("tolls_min") is not None or drive.get("no_tolls_min") is not None:
+            lines.append(
+                f"Airport drive time ({drive.get('source') or 'configured'}): "
+                f"tolls={drive.get('tolls_min')} min, no_tolls={drive.get('no_tolls_min')} min"
+            )
+        elif drive.get("plain_min") is not None:
+            lines.append(f"Airport drive time ({drive.get('source') or 'configured'}): ~{drive.get('plain_min')} min")
+        by_hub = drive.get("by_hub")
+        if isinstance(by_hub, dict) and len(by_hub) > 1:
+            hub_dr_bits = [f"{c}: {v.get('use_min')}m" for c, v in by_hub.items() if isinstance(v, dict) and v.get("use_min") is not None]
+            if hub_dr_bits:
+                lines.append("Per-hub drive times: " + ", ".join(hub_dr_bits))
     hub_code = (hub or {}).get("code") or ""
     faa_alerts = []
     sec_wait = None
+    sec_waits_by_hub = {}
     if hub_code and provider.get("get_airport_wait"):
         try:
-            aw = provider["get_airport_wait"](hub_code) or {}
-            faa_alerts = aw.get("faa_alerts") or []
-            if aw.get("supported") and aw.get("ok") and aw.get("summary"):
-                sec_wait = {
-                    "display": aw["summary"].get("display"),
-                    "level": aw["summary"].get("level"),
-                    "general_min": aw["summary"].get("general_min"),
-                    "general_max": aw["summary"].get("general_max"),
-                    "precheck_min": aw["summary"].get("precheck_min"),
-                    "precheck_max": aw["summary"].get("precheck_max"),
-                    "open_checkpoints": aw["summary"].get("open_checkpoints"),
-                    "total_checkpoints": aw["summary"].get("total_checkpoints"),
-                    "official_url": aw.get("official_url"),
-                }
-                lines.append(f"TSA security wait ({hub_code}): {sec_wait['display']} ({sec_wait['open_checkpoints']}/{sec_wait['total_checkpoints']} checkpoints open)")
+            aw = provider["get_airport_wait"]("") or {}
+            entries = aw.get("airports") if isinstance(aw.get("airports"), list) and aw["airports"] else [aw]
+            for idx, entry in enumerate(entries):
+                ec = entry.get("airport") or (hub_code if idx == 0 else "")
+                for al in (entry.get("faa_alerts") or []):
+                    faa_alerts.append(al)
+                if entry.get("supported") and entry.get("ok") and entry.get("summary"):
+                    sw = {
+                        "display": entry["summary"].get("display"),
+                        "level": entry["summary"].get("level"),
+                        "general_min": entry["summary"].get("general_min"),
+                        "general_max": entry["summary"].get("general_max"),
+                        "precheck_min": entry["summary"].get("precheck_min"),
+                        "precheck_max": entry["summary"].get("precheck_max"),
+                        "open_checkpoints": entry["summary"].get("open_checkpoints"),
+                        "total_checkpoints": entry["summary"].get("total_checkpoints"),
+                        "official_url": entry.get("official_url"),
+                    }
+                    if idx == 0:
+                        sec_wait = sw
+                    if ec:
+                        sec_waits_by_hub[ec] = sw
+                        lines.append(f"TSA security wait ({ec}): {sw['display']} ({sw['open_checkpoints']}/{sw['total_checkpoints']} checkpoints open)")
         except Exception:
             pass
     if faa_alerts:
@@ -1546,9 +1576,11 @@ def _tool_get_airport_status(args, provider):
         f"{airborne_n} airborne / {len(ac_list)} total, age {state.get('age_s')}s)"
     )
 
-    return "\n".join(lines), {
+    out_payload = {
         "hub": hub,
+        "hubs": hubs,
         "runway_flow": flow,
+        "hub_flows": hub_flows,
         "approaching_count": approaching_n,
         "airborne_count": airborne_n,
         "total_aircraft": len(ac_list),
@@ -1565,6 +1597,9 @@ def _tool_get_airport_status(args, provider):
         },
         "sdr": sdr,
     }
+    if sec_waits_by_hub:
+        out_payload["security_waits"] = sec_waits_by_hub
+    return "\n".join(lines), out_payload
 
 
 def _tool_get_airspace_at_point(args, provider):
@@ -1860,21 +1895,8 @@ def _tool_get_weather_and_alerts(args, provider):
     return "\n".join(lines), bundle
 
 
-def _tool_get_airport_wait_times(args, provider):
-    raw_ap = args.get("airport")
-    if raw_ap is not None and not isinstance(raw_ap, str):
-        raise ValueError("airport must be a string")
-    ap = re.sub(r"[^A-Za-z]", "", (raw_ap or "")).upper()
-    if len(ap) == 4 and ap.startswith("K"):
-        ap = ap[1:]
-    if raw_ap and len(ap) != 3:
-        raise ValueError("airport must be a 3-letter IATA code (e.g. DFW, JFK)")
-
-    if not provider.get("get_airport_wait"):
-        return "Airport security wait times are not available on this server.", {"ok": False, "supported": False}
-
-    data = provider["get_airport_wait"](ap) or {}
-    code = data.get("airport") or ap or "unknown"
+def _format_wait_lines(data, fallback_code="unknown"):
+    code = data.get("airport") or fallback_code
     lines = [f"Airport security & status for {code}:"]
     if not data.get("supported"):
         lines.append(f"No live open checkpoint feed wired for {code}.")
@@ -1912,7 +1934,28 @@ def _tool_get_airport_wait_times(args, provider):
             lines.append(f"- [{a.get('severity', 'Moderate')}] {a.get('headline') or a.get('event')}")
     else:
         lines.append(f"FAA operational alerts for {code}: none.")
-    return "\n".join(lines), data
+    return lines
+
+
+def _tool_get_airport_wait_times(args, provider):
+    raw_ap = args.get("airport")
+    if raw_ap is not None and not isinstance(raw_ap, str):
+        raise ValueError("airport must be a string")
+    ap = re.sub(r"[^A-Za-z]", "", (raw_ap or "")).upper()
+    if len(ap) == 4 and ap.startswith("K"):
+        ap = ap[1:]
+    if raw_ap and len(ap) != 3:
+        raise ValueError("airport must be a 3-letter IATA code (e.g. DFW, JFK)")
+
+    if not provider.get("get_airport_wait"):
+        return "Airport security wait times are not available on this server.", {"ok": False, "supported": False}
+
+    data = provider["get_airport_wait"](ap) or {}
+    entries = data.get("airports") if (not ap and isinstance(data.get("airports"), list) and len(data["airports"]) > 1) else None
+    if entries:
+        blocks = ["\n".join(_format_wait_lines(entry)) for entry in entries]
+        return "\n\n".join(blocks), data
+    return "\n".join(_format_wait_lines(data, fallback_code=ap or "unknown")), data
 
 
 def _tool_get_drive_time(args, provider):
@@ -1949,6 +1992,11 @@ def _tool_get_drive_time(args, provider):
         + ", ".join(bits)
         + f" (preferred route: {drive.get('pref') or 'tolls'} -> {use_min} min)."
     )
+    by_hub = drive.get("by_hub")
+    if isinstance(by_hub, dict) and len(by_hub) > 1:
+        others = [f"{c}: {v.get('use_min')} min" for c, v in by_hub.items() if c != hub_code and isinstance(v, dict) and v.get("use_min") is not None]
+        if others:
+            text += " Other home airports: " + ", ".join(others) + "."
     return text, {
         "configured": True,
         "hub_code": hub.get("code"),
@@ -2350,8 +2398,12 @@ def _complete_argument(params, provider):
                     candidates.append(s)
     elif ref_type == "ref/prompt" and ref.get("name") == "dropoff_check" and arg_name == "airport":
         state = provider["get_state"]()
-        hub = (state.get("hub") or {}).get("code") or ""
-        base = [hub] if hub else []
+        hubs = state.get("hubs") or ([state["hub"]] if state.get("hub") else [])
+        base = []
+        for h in hubs:
+            hc = (h or {}).get("code") or ""
+            if hc and hc not in base:
+                base.append(hc)
         for c in ("DFW", "JFK", "LGA", "EWR", "DCA", "DTW", "PDX", "SLC"):
             if c not in base:
                 base.append(c)

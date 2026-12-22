@@ -200,6 +200,14 @@ async function openCockpitForAircraft(a, btn) {
   }
 }
 const hubCode = () => (hubInfo() && hubInfo().code) || '';
+const hubsList = () => {
+  const hs = (lastState && Array.isArray(lastState.hubs) && lastState.hubs.length)
+    ? lastState.hubs
+    : (metaCache && Array.isArray(metaCache.hubs) && metaCache.hubs.length ? metaCache.hubs : null);
+  if (hs) return hs;
+  const h = hubInfo();
+  return h ? [h] : [];
+};
 
 function drawRangeRings() {
   if (!home) return;
@@ -237,41 +245,59 @@ function fitRadius() {
 function buildStatic(d) {
   home = d.home;
   const hc = d.hub && d.hub.code ? d.hub.code : '';
+  const hubCodes = new Set((Array.isArray(d.hubs) && d.hubs.length ? d.hubs : (d.hub ? [d.hub] : [])).map((h) => h && h.code).filter(Boolean));
   L.marker([home.lat, home.lon], { icon: L.divIcon({ className: '', html: '<div class="home-pin"></div>', iconSize: [18, 18] }), interactive: false, keyboard: false }).addTo(map);
   L.marker([home.lat, home.lon], { icon: L.divIcon({ className: '', html: '<div class="home-lbl">HOME</div>', iconAnchor: [-16, 8] }), interactive: false, keyboard: false }).addTo(map);
   for (const [code, a] of Object.entries(d.airports || {})) {
     L.marker([a.lat, a.lon], { icon: L.divIcon({ className: '', html: '<div class="apt-pin"></div>', iconSize: [12, 12] }), interactive: false, keyboard: false }).addTo(map);
-    if (code !== hc) {
+    if (!hubCodes.has(code)) {
       L.marker([a.lat, a.lon], { icon: L.divIcon({ className: '', html: `<div class="apt-lbl">${esc(code)}</div>`, iconAnchor: [-12, 10] }), interactive: false, keyboard: false }).addTo(map);
     }
   }
+  const legTxt = hubCodes.size > 1 ? 'Hub approach' : (hc ? `${hc} approach` : 'Approach');
   const legApp = $('leg-approach');
-  if (legApp) legApp.textContent = hc ? `${hc} approach` : 'Approach';
-  document.querySelectorAll('.leg-approach-copy').forEach((el) => { el.textContent = hc ? `${hc} approach` : 'Approach'; });
+  if (legApp) legApp.textContent = legTxt;
+  document.querySelectorAll('.leg-approach-copy').forEach((el) => { el.textContent = legTxt; });
   fitRadius();
   built = true;
   syncSkyGuide();
 }
 
-function drawDfwFlow(flow, airports, hub) {
-  if (!hub || hub.lat == null || hub.lon == null) return;
+function drawDfwFlow(flow, airports, hub, hubs, hubFlows) {
+  const hubList = Array.isArray(hubs) && hubs.length ? hubs : (hub ? [hub] : []);
+  if (!hubList.length) return;
+  const primary = hub || hubList[0];
+  if (!primary || primary.lat == null || primary.lon == null) return;
   const f = flow || {};
-  const sig = `${hub.code}|${f.flow || ''}|${f.label || ''}|${f.source || ''}`;
+  const flowsMap = (hubFlows && typeof hubFlows === 'object') ? hubFlows : {};
+  const flowFor = (h) => flowsMap[h.code] || (h.code === primary.code ? f : null) || {};
+  const sig = hubList.map((h) => {
+    const hf = flowFor(h);
+    return `${h.code}:${hf.flow || ''}:${hf.label || ''}:${hf.source || ''}`;
+  }).join('|');
   if (sig === dfwFlowSig) return;
   dfwFlowSig = sig;
   if (dfwFlowLayer) { map.removeLayer(dfwFlowLayer); dfwFlowLayer = null; }
   dfwFlowLayer = L.layerGroup().addTo(map);
-  for (const rw of (f.runway_geom || [])) {
-    L.polyline([rw.n, rw.s], { color: '#d8e3f2', weight: 3, opacity: 0.72, interactive: false }).addTo(dfwFlowLayer);
+  const cosLat = home ? Math.cos(home.lat * Math.PI / 180) : 1;
+  for (const h of hubList) {
+    if (!h || h.lat == null || h.lon == null) continue;
+    const hf = flowFor(h);
+    const approxMi = home ? Math.hypot((h.lat - home.lat) * 69, (h.lon - home.lon) * 69 * cosLat) : 0;
+    if (approxMi <= 60) {
+      for (const rw of (hf.runway_geom || [])) {
+        L.polyline([rw.n, rw.s], { color: '#d8e3f2', weight: 3, opacity: 0.72, interactive: false }).addTo(dfwFlowLayer);
+      }
+      for (const c of (hf.corridors || [])) {
+        L.polyline([c.from, c.to], { color: '#ffb347', weight: 1.3, opacity: 0.3, dashArray: '5 8', interactive: false }).addTo(dfwFlowLayer);
+      }
+    }
+    const flowSub = hf.label ? `<span class="dfw-flow-tag">${esc(hf.label)}</span>` : '';
+    L.marker([h.lat, h.lon], {
+      icon: L.divIcon({ className: '', html: `<div class="apt-lbl">${esc(h.code || 'HUB')}${flowSub}</div>`, iconAnchor: [-14, 12] }),
+      interactive: false, keyboard: false, zIndexOffset: h.code === primary.code ? 20 : 18,
+    }).addTo(dfwFlowLayer);
   }
-  for (const c of (f.corridors || [])) {
-    L.polyline([c.from, c.to], { color: '#ffb347', weight: 1.3, opacity: 0.3, dashArray: '5 8', interactive: false }).addTo(dfwFlowLayer);
-  }
-  const flowSub = f.label ? `<span class="dfw-flow-tag">${esc(f.label)}</span>` : '';
-  L.marker([hub.lat, hub.lon], {
-    icon: L.divIcon({ className: '', html: `<div class="apt-lbl">${esc(hub.code || 'HUB')}${flowSub}</div>`, iconAnchor: [-14, 12] }),
-    interactive: false, keyboard: false, zIndexOffset: 20,
-  }).addTo(dfwFlowLayer);
 }
 
 // Greedy screen-space Map label collision avoidance (4 anchor slots + compact fallback)
@@ -397,7 +423,7 @@ function iconFor(a, label) {
   const rteStr = routeShort(a.route);
   const ownStr = (a.biz || a.mil || a.ga || kind === 'ga' || kind === 'heli' || !rteStr) ? ownerShort(a) : '';
   const bits = [rteStr, !ownStr && a.ga ? [a.reg, a.type].filter(Boolean).join(' · ') : '', hintText(a.hint)].filter(Boolean);
-  const hc = hubCode();
+  const hc = a.app_hub || hubCode();
   const sub = a.ground ? 'ground' : `${vArrow(a)}${SkyMath.fmtAlt(a.alt, units)} · ${SkyMath.fmtSpeed(a.gs, units)}${a.watched && Number.isFinite(Number(a.eta_min)) ? ` · ~${Math.round(Number(a.eta_min))} min${hc ? ` to ${esc(hc)}` : ''}` : ''}`;
   const ownLine = ownStr ? `<small class="own-lbl">${esc(ownStr)}</small>` : '';
   const mid = bits.length ? `<small class="rte">${esc(bits.join(' · '))}</small>` : '';
@@ -438,9 +464,14 @@ function vectorPts(a, now, sec) {
   return [p0, [e.lat, e.lon]];
 }
 
+function matchesHubCode(a, code) {
+  return Boolean(((a.landing_dfw || a.toward_dfw) && a.app_hub === code) || (a.route && a.route.to === code));
+}
+
 function matchesFilter(a) {
   if (activeFilter === 'all') return true;
   if (activeFilter === 'dfw') return Boolean(a.landing_dfw || a.toward_dfw);
+  if (activeFilter.startsWith('hub:')) return matchesHubCode(a, activeFilter.slice(4));
   if (activeFilter === 'heavy') return a.kind === 'heavy';
   if (activeFilter === 'private') return Boolean(a.biz);
   if (activeFilter === 'ga') return a.kind === 'ga' || a.kind === 'heli' || Boolean(a.ga);
@@ -452,6 +483,7 @@ function renderFilterBar(aircraft) {
   const bar = $('filter-bar');
   if (!bar || kiosk) return;
   const inRange = (aircraft || []).filter((a) => !a.ground && a.d_home <= radiusMi);
+  const hs = hubsList();
   const counts = {
     all: inRange.length,
     dfw: inRange.filter((a) => a.landing_dfw || a.toward_dfw).length,
@@ -460,18 +492,29 @@ function renderFilterBar(aircraft) {
     ga: inRange.filter((a) => a.kind === 'ga' || a.kind === 'heli' || a.ga).length,
     mil: inRange.filter((a) => a.mil).length,
   };
-  const hc = hubCode();
+  let hubDefs = [];
+  if (hs.length === 1) {
+    hubDefs = [['dfw', hs[0].code, 'dfw']];
+  } else if (hs.length >= 2 && hs.length <= 3) {
+    hubDefs = hs.map((h) => {
+      const id = `hub:${h.code}`;
+      counts[id] = inRange.filter((a) => matchesHubCode(a, h.code)).length;
+      return [id, h.code, 'dfw'];
+    });
+  } else if (hs.length >= 4) {
+    hubDefs = [['dfw', 'Hubs', 'dfw']];
+  }
   const defs = [
     ['all', 'All', ''],
-    ...(hc ? [['dfw', hc, 'dfw']] : []),
+    ...hubDefs,
     ['heavy', 'Heavy', ''],
     ['private', 'Private', ''],
     ['ga', 'GA & Heli', ''],
     ['mil', 'Military', 'mil'],
   ];
   const html = defs
-    .filter(([id]) => id === 'all' || id === 'dfw' || counts[id] > 0 || activeFilter === id)
-    .map(([id, lbl, cls]) => `<button type="button" class="flt-chip${cls ? ' ' + cls : ''}" data-flt="${id}" aria-pressed="${activeFilter === id}">${esc(lbl)} <b>${counts[id]}</b></button>`)
+    .filter(([id]) => id === 'all' || id === 'dfw' || id.startsWith('hub:') || counts[id] > 0 || activeFilter === id)
+    .map(([id, lbl, cls]) => `<button type="button" class="flt-chip${cls ? ' ' + cls : ''}" data-flt="${esc(id)}" aria-pressed="${activeFilter === id}">${esc(lbl)} <b>${counts[id]}</b></button>`)
     .join('');
   if (bar._html !== html) { bar.innerHTML = html; bar._html = html; }
 }
@@ -596,7 +639,7 @@ function render(d) {
     seen.add(a.hex);
     const ll = glide(a, now);
     let m = markers.get(a.hex);
-    const key = `${a.track}|${a.alt}|${a.gs}|${a.vrate != null ? Math.sign(Math.abs(a.vrate) >= 250 ? a.vrate : 0) : 0}|${a.landing_dfw}|${a.watched}|${a.emergency}|${a.squawk}|${a.kind}|${a.mil}|${a.biz}|${a.eta_min}|${labelByHex.get(a.hex)}|${routeShort(a.route)}|${ownerShort(a)}|${hintText(a.hint)}|${a.reg}|${a.type}|${units}`;
+    const key = `${a.track}|${a.alt}|${a.gs}|${a.vrate != null ? Math.sign(Math.abs(a.vrate) >= 250 ? a.vrate : 0) : 0}|${a.landing_dfw}|${a.app_hub || ''}|${a.watched}|${a.emergency}|${a.squawk}|${a.kind}|${a.mil}|${a.biz}|${a.eta_min}|${labelByHex.get(a.hex)}|${routeShort(a.route)}|${ownerShort(a)}|${hintText(a.hint)}|${a.reg}|${a.type}|${units}`;
     const z = a.emergency ? 1500 : isSel ? 1200 : a.watched ? 1000 : a.landing_dfw ? 500 : 0;
     if (!m) {
       m = L.marker(ll, { icon: iconFor(a, labelByHex.get(a.hex)), interactive: true, keyboard: false, zIndexOffset: z }).addTo(map);
@@ -663,7 +706,23 @@ function render(d) {
     const tipBits = [cond, wx.cloud_cover_pct != null ? `${wx.cloud_cover_pct}% clouds` : '', sg ? `${sg.label} (${sg.score}/100)` : '', 'Click for weather & stargazing details'].filter(Boolean);
     wxPill = `<button type="button" class="hud-pill wx-pill${wxCls}" data-act="weather" title="${esc(tipBits.join(' · '))}"><b>${esc(tTxt)}</b>${cond ? ` · ${esc(cond)}` : ''}</button>`;
   }
-  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${landing && hc ? `<span class="hud-pill amber"><b>${landing}</b> ${esc(hc)} approach</span>` : ''}<span class="hud-pill">${SkyMath.fmtDist(radiusMi, units, { round: true })}</span>${wxPill}${sdrPill}`;
+  const hs = hubsList();
+  let appPill = '';
+  if (landing && hs.length) {
+    if (hs.length === 1) {
+      appPill = `<span class="hud-pill amber"><b>${landing}</b> ${esc(hs[0].code)} approach</span>`;
+    } else {
+      const byHub = {};
+      for (const a of d.aircraft) {
+        if (a.ground || a.d_home > radiusMi || !a.landing_dfw) continue;
+        const k = a.app_hub || hs[0].code;
+        byHub[k] = (byHub[k] || 0) + 1;
+      }
+      const tip = hs.filter((h) => byHub[h.code]).map((h) => `${h.code}: ${byHub[h.code]}`).join(' · ');
+      appPill = `<span class="hud-pill amber"${tip ? ` title="${esc(tip)}"` : ''}><b>${landing}</b> hub approach</span>`;
+    }
+  }
+  const sumHtml = `<span class="hud-pill"><b>${shown}</b> airborne</span>${appPill}<span class="hud-pill">${SkyMath.fmtDist(radiusMi, units, { round: true })}</span>${wxPill}${sdrPill}`;
   const sumEl = $('summary');
   if (sumEl._html !== sumHtml) { sumEl.innerHTML = sumHtml; sumEl._html = sumHtml; }
   const f = $('feed');
@@ -679,7 +738,7 @@ function render(d) {
   renderRecent(d.overhead || [], d.overhead_radius_mi);
   renderDrive(d.drive);
   drawNearby(d);
-  drawDfwFlow(d.dfw_flow, d.airports, d.hub);
+  drawDfwFlow(d.dfw_flow, d.airports, d.hub, d.hubs, d.hub_flows);
   renderSatellitesOnMap();
   declutterMapLabels();
   Sky.setRadius(radiusMi);
@@ -846,8 +905,8 @@ function renderFlightDetail(a) {
     <div class="dlg-tile"><span>Home</span><b>${SkyMath.fmtDist(a.d_home, units)}</b><small>${a.max_el_deg != null && Number.isFinite(Number(a.max_el_deg)) ? `${Math.round(Number(a.max_el_deg))}° peak` : 'distance'}</small></div>
   </div>`;
 
-  const hc = hubCode();
-  const destRow = destRowInfo(a, rte, hubInfo(), units);
+  const targetHub = (a.app_hub && hubsList().find((h) => h.code === a.app_hub)) || hubInfo();
+  const destRow = destRowInfo(a, rte, targetHub, units);
   const sqVal = a.squawk
     ? `${esc(a.squawk)}${a.emergency ? ` (${esc(a.emergency.toUpperCase())})` : ''}`
     : '';
@@ -1237,17 +1296,36 @@ function openAlertsDetail() {
   if (!$('detail').open) $('detail').showModal();
 }
 
-function openAirportWaitDetail() {
-  if (!airportWaitData || !airportWaitData.airport) return;
+let activeWaitAirport = '';
+
+function airportWaitEntries() {
+  if (!airportWaitData) return [];
+  if (Array.isArray(airportWaitData.airports) && airportWaitData.airports.length) return airportWaitData.airports;
+  return airportWaitData.airport ? [airportWaitData] : [];
+}
+
+function openAirportWaitDetail(code) {
+  const entries = airportWaitEntries();
+  if (!entries.length) return;
+  const want = String(code || activeWaitAirport || '').toUpperCase();
+  const cur = entries.find((e) => e.airport === want) || entries[0];
+  activeWaitAirport = cur.airport;
   detailHex = null;
   detailAirport = null;
   detailMode = 'wait';
-  const hc = hubInfo();
-  $('detail-title').textContent = `${airportWaitData.airport} · Security & Status`;
+  const hMatch = hubsList().find((h) => h.code === cur.airport);
+  $('detail-title').textContent = `${cur.airport} · Security & Status`;
   const subEl = $('detail-sub');
-  subEl.textContent = (hc && hc.code === airportWaitData.airport && hc.name) ? hc.name : 'Live TSA checkpoints & FAA status';
+  subEl.textContent = (hMatch && hMatch.name) ? hMatch.name : 'Live TSA checkpoints & FAA status';
   subEl.hidden = false;
-  $('detail-body').innerHTML = renderSecurityWaitSection(airportWaitData);
+  let tabsHtml = '';
+  if (entries.length > 1) {
+    tabsHtml = `<div class="tsa-tabs" role="tablist" aria-label="Home airports">${entries.map((e) => {
+      const hasAlert = (e.faa_alerts || []).some((a) => !a.ga_ppr_only);
+      return `<button type="button" class="tsa-tab" role="tab" data-wait-tab="${esc(e.airport)}" aria-selected="${e.airport === cur.airport}">${esc(e.airport)}${hasAlert ? ' ⚠' : ''}</button>`;
+    }).join('')}</div>`;
+  }
+  $('detail-body').innerHTML = `${tabsHtml}${renderSecurityWaitSection(cur)}`;
   $('detail-actions').hidden = true;
   if (!$('detail').open) $('detail').showModal();
 }
@@ -1261,9 +1339,9 @@ function openAirport(a) {
   subEl.textContent = a.city || '';
   subEl.hidden = !a.city;
   const w = a.weather || {};
-  const waitHtml = (airportWaitData && airportWaitData.airport === String(a.code || '').toUpperCase())
-    ? renderSecurityWaitSection(airportWaitData)
-    : '';
+  const apCodeU = String(a.code || '').toUpperCase();
+  const matchedWait = airportWaitEntries().find((e) => e.airport === apCodeU);
+  const waitHtml = matchedWait ? renderSecurityWaitSection(matchedWait) : '';
   $('detail-body').innerHTML = `<dl>
     ${row('Location', esc([a.city, a.d_home != null ? `${SkyMath.fmtDist(a.d_home, units)} from home` : ''].filter(Boolean).join(' · ')))}
     ${row('Elevation', a.elev_ft != null ? SkyMath.fmtAlt(a.elev_ft, units) : '')}
@@ -1371,24 +1449,37 @@ function renderDrive(dr) {
   if (dr && dr.use_min != null) {
     const prefix = hc ? `${esc(hc)} drive` : 'Airport drive';
     const b = (n) => `<b>${n} min</b>`;
+    const otherTips = (dr.by_hub && typeof dr.by_hub === 'object')
+      ? Object.entries(dr.by_hub).filter(([c, v]) => c !== hc && v && v.use_min != null).map(([c, v]) => `${c}: ~${v.use_min} min`)
+      : [];
+    const tipAttr = otherTips.length ? ` title="${esc(`Other home airports: ${otherTips.join(' · ')}`)}"` : '';
     if (dr.traffic) {
       const parts = [];
       if (dr.tolls_min != null) parts.push(`${b(dr.tolls_min)} tolls`);
       if (dr.no_tolls_min != null) parts.push(`${b(dr.no_tolls_min)} free`);
-      pieces.push(`<span>${prefix}: ${parts.join(' · ')}<span class="drv-tag">Live</span></span>`);
+      pieces.push(`<span${tipAttr}>${prefix}: ${parts.join(' · ')}<span class="drv-tag">Live</span></span>`);
     } else {
-      pieces.push(`<span>${prefix}: ~${b(dr.plain_min ?? dr.use_min)} (no traffic data)</span>`);
+      pieces.push(`<span${tipAttr}>${prefix}: ~${b(dr.plain_min ?? dr.use_min)} (no traffic data)</span>`);
     }
     $('t-tolls').setAttribute('aria-pressed', String(dr.pref === 'tolls'));
     $('t-no').setAttribute('aria-pressed', String(dr.pref === 'no_tolls'));
   }
-  if (airportWaitData && airportWaitData.airport && (airportWaitData.supported && airportWaitData.ok && airportWaitData.summary)) {
-    const sm = airportWaitData.summary;
-    const rangeTxt = sm.general_min != null
-      ? (sm.general_min === sm.general_max ? `${sm.general_min}m` : `${sm.general_min}–${sm.general_max}m`)
-      : (sm.precheck_min != null ? `${sm.precheck_min}m Pre` : 'Live');
-    const faaFlag = (airportWaitData.faa_alerts || []).some((a) => !a.ga_ppr_only) ? ' · FAA Alert' : '';
-    pieces.push(`<button type="button" class="tsa-chip level-${esc(sm.level || 'unknown')}" data-act="wait" title="${esc(`${airportWaitData.airport} security wait times: ${sm.display || ''}`)}">${esc(airportWaitData.airport)} TSA · <b>${esc(rangeTxt)}</b>${esc(faaFlag)}</button>`);
+  const waitEntries = airportWaitEntries();
+  const liveWaits = waitEntries.filter((w) => w.airport && w.supported && w.ok && w.summary);
+  if (liveWaits.length > 3) {
+    const anyFaa = waitEntries.some((w) => (w.faa_alerts || []).some((a) => !a.ga_ppr_only));
+    const worstLvl = liveWaits.some((w) => w.summary.level === 'high') ? 'high' : (liveWaits.some((w) => w.summary.level === 'moderate') ? 'moderate' : 'low');
+    const tip = liveWaits.map((w) => `${w.airport}: ${w.summary.display || 'Live'}`).join(' · ');
+    pieces.push(`<button type="button" class="tsa-chip level-${esc(worstLvl)}" data-act="wait" title="${esc(tip)}">TSA · <b>${liveWaits.length} airports</b>${anyFaa ? ' · FAA Alert' : ''}</button>`);
+  } else {
+    for (const w of liveWaits) {
+      const sm = w.summary;
+      const rangeTxt = sm.general_min != null
+        ? (sm.general_min === sm.general_max ? `${sm.general_min}m` : `${sm.general_min}–${sm.general_max}m`)
+        : (sm.precheck_min != null ? `${sm.precheck_min}m Pre` : 'Live');
+      const faaFlag = (w.faa_alerts || []).some((a) => !a.ga_ppr_only) ? ' · FAA Alert' : '';
+      pieces.push(`<button type="button" class="tsa-chip level-${esc(sm.level || 'unknown')}" data-act="wait" data-ap="${esc(w.airport)}" title="${esc(`${w.airport} security wait times: ${sm.display || ''}`)}">${esc(w.airport)} TSA · <b>${esc(rangeTxt)}</b>${esc(faaFlag)}</button>`);
+    }
   }
   const html = pieces.join('');
   if (el._html !== html) { el.innerHTML = html; el._html = html; }
@@ -1396,12 +1487,16 @@ function renderDrive(dr) {
 
 const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function leaveLine(w, dr) {
-  if (w.leave_by == null) return '';
+  if (w.leave_by == null) {
+    return w.drive_note ? `<p class="card-meta">${esc(w.drive_note)}</p>` : '';
+  }
   const who = esc(w.label || w.query);
-  const where = w.terminal ? `Terminal ${esc(w.terminal)} arrivals` : 'arrivals';
+  const apPrefix = (hubsList().length > 1 && w.airport) ? `${esc(w.airport)} ` : '';
+  const where = w.terminal ? `${apPrefix}Terminal ${esc(w.terminal)} arrivals` : `${apPrefix}arrivals`;
   const urgent = w.leave_in_min <= 0;
   const head = urgent ? `Leave now for ${who} · ${where}` : `Leave by ${clock(w.leave_by)} · ${where}`;
-  const route = dr && dr.traffic ? (dr.pref === 'tolls' ? 'tolls' : 'no tolls') : 'no traffic';
+  const hubDr = (dr && dr.by_hub && w.airport && dr.by_hub[w.airport]) || dr;
+  const route = hubDr && hubDr.traffic ? (hubDr.pref === 'tolls' ? 'tolls' : 'no tolls') : 'no traffic';
   return `<p class="leave${urgent ? ' urgent' : ''}">${head}<small>~${w.drive_min}m drive (${route}) + ${w.buffer_min}m ${w.intl ? 'customs & bags' : 'deplane & bags'}</small></p>`;
 }
 
@@ -1418,7 +1513,7 @@ function renderCards(list, dr, acByHex) {
       ? `${desc.line}${w.ga && w.reg ? ` · ${w.reg}` : ''}`
       : [ownFallback, w.ga ? w.reg : '', w.ac_type].filter(Boolean).join(' · ');
     const metaLine = metaText ? `<p class="card-meta">${esc(metaText)}</p>` : '';
-    const hc = hubCode();
+    const hc = w.airport || (live && live.app_hub) || hubCode();
     const etaBox = (w.status === 'landing' || w.status === 'inbound') && w.eta_min != null
       ? `<div class="eta-box"><div class="eta">~${w.eta_min}m</div><span class="eta-unit">${hc ? `to ${esc(hc)}` : 'ETA'}</span></div>`
       : '';
@@ -1607,7 +1702,7 @@ function frame(ts) {
 }
 
 function applyState(raw) {
-  const d = metaCache ? { ...metaCache, ...raw, airports: raw.airports || metaCache.airports, nearby: raw.nearby || metaCache.nearby, dfw_flow: raw.dfw_flow !== undefined ? raw.dfw_flow : metaCache.dfw_flow } : raw;
+  const d = metaCache ? { ...metaCache, ...raw, airports: raw.airports || metaCache.airports, nearby: raw.nearby || metaCache.nearby, dfw_flow: raw.dfw_flow !== undefined ? raw.dfw_flow : metaCache.dfw_flow, hub_flows: raw.hub_flows !== undefined ? raw.hub_flows : metaCache.hub_flows } : raw;
   const isRo = Boolean(d.read_only);
   const isDemo = Boolean(d.demo_mode || demoModal);
   document.body.classList.toggle('read-only', isRo);
@@ -2158,8 +2253,8 @@ async function fetchAirportWait() {
       airportWaitData = d;
       renderDrive(lastState && lastState.drive);
       if ($('detail').open) {
-        if (detailMode === 'wait') openAirportWaitDetail();
-        else if (detailAirport && String(detailAirport.code || '').toUpperCase() === d.airport) openAirport(detailAirport);
+        if (detailMode === 'wait') openAirportWaitDetail(activeWaitAirport);
+        else if (detailAirport && airportWaitEntries().some((e) => e.airport === String(detailAirport.code || '').toUpperCase())) openAirport(detailAirport);
       }
     }
   } catch (_) {}
@@ -2172,7 +2267,12 @@ $('alerts-bar').addEventListener('click', (e) => {
   if (e.target.closest('button[data-act="alerts"]')) openAlertsDetail();
 });
 $('drive').addEventListener('click', (e) => {
-  if (e.target.closest('button[data-act="wait"]')) openAirportWaitDetail();
+  const wb = e.target.closest('button[data-act="wait"]');
+  if (wb) openAirportWaitDetail(wb.dataset.ap || '');
+});
+$('detail-body').addEventListener('click', (e) => {
+  const tb = e.target.closest('button[data-wait-tab]');
+  if (tb) openAirportWaitDetail(tb.dataset.waitTab);
 });
 
 function renderSkyGuide(force) {

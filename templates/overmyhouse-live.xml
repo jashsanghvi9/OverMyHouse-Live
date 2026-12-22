@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:3.0.0</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:3.1.0</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
@@ -18,8 +18,12 @@ Your home coordinates stay on your server, except for map and radar tiles your b
   <TemplateURL>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/overmyhouse-live.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/icon.png</Icon>
   <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m</ExtraParams>
-  <Date>2026-12-20</Date>
+  <Date>2026-12-22</Date>
   <Changes>
+###2026-12-22###
+- v3.1.0: Multiple Home Airports support (HOME_AIRPORT_CODE accepts up to 5 comma-separated IATA/ICAO codes within 60 miles of home, e.g. JFK,LGA,EWR or DFW,DAL) with per-airport runway flows, adaptive HUD filter chips, multi-hub FAA NAS alerts, tabbed TSA security wait times, destination-aware pickup countdowns, and multi-hub MCP server tools.
+- Fixed false approach tagging on parked ground aircraft and high-altitude overflying cruise jets.
+
 ###2026-12-20###
 - v3.0.0: Built-in AI / MCP Streamable HTTP server (opt-in via MCP_ENABLED=1) at POST /mcp with 16 tools (flights, 24h sky stats, TAF/PIREPs, TSA wait times, weather &amp; stargazing gear, Sky Tonight, radar PNG snapshots, gated watch/unwatch), 8 resources including an interactive MCP Apps inline radar widget, 6 prompts, live autocomplete, and an in-app "Connect AI (MCP)" copy-paste modal.
 - Hardened MCP security: Host allowlist (DNS rebinding protection + optional MCP_ALLOWED_HOSTS), browser Origin validation, optional constant-time MCP_TOKEN / MCP_TOKEN_FILE Bearer auth, per-IP rate limiting (429 + Retry-After), 16 KB body cap with clean 413 JSON, and strict zero-network CSP on the MCP Apps radar widget.
@@ -39,7 +43,7 @@ Your home coordinates stay on your server, except for map and radar tiles your b
   <Config Name="Appdata Directory (Required)" Target="/data" Default="/mnt/user/appdata/overmyhouse-live" Mode="rw" Description="REQUIRED. Unraid folder where OverMyHouse saves your watched flights, room rotation, and route/owner/satellite caches so they survive restarts. The container runs as uid:gid 1000:1000 — if logs mention permission denied, run: chown -R 1000:1000 /mnt/user/appdata/overmyhouse-live" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/overmyhouse-live</Config>
   <Config Name="Home Latitude (Required)" Target="HOME_LAT" Default="" Mode="" Description="REQUIRED. Your home latitude in decimal degrees (example: 40.7128). How to find it: open Google Maps or OpenStreetMap, right-click your house (or neighborhood), click the coordinates to copy, and paste the FIRST number here (positive = North, negative = South). Stays on your server; rounded to ~10 km when querying public feeds." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="Home Longitude (Required)" Target="HOME_LON" Default="" Mode="" Description="REQUIRED. Your home longitude in decimal degrees (example: -74.0060). How to find it: right-click your house on Google Maps, copy the coordinates, and paste the SECOND number here (negative = West, positive = East). Stays on your server; rounded to ~10 km when querying public feeds." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="Nearest Major Airport Code (Optional)" Target="HOME_AIRPORT_CODE" Default="" Mode="" Description="OPTIONAL. Enables landing runway flow and 'Leave by' airport pickup ETAs for your city's main airport. Enter any 3-letter IATA or 4-letter ICAO code (examples: JFK, LHR, ORD, HND, SYD, BOM, EGLL) — automatically fills coordinates, airport name, and runway heading for 1,150+ global airports. Leave blank if you only want pure overhead home/sky tracking." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Home Airport Code(s) (Optional)" Target="HOME_AIRPORT_CODE" Default="" Mode="" Description="OPTIONAL. Enables landing runway flow, FAA alerts, TSA wait times, and 'Leave by' pickup ETAs. Enter a single 3-letter IATA / 4-letter ICAO code (e.g. JFK, LHR, ORD, HND, SYD) OR a comma-separated list of up to 5 local-metro airports within 60 miles of home (e.g. JFK,LGA,EWR or DFW,DAL) — automatically fills coordinates, airport name, and runway heading for 1,150+ global airports. Leave blank for pure overhead home/sky tracking." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Display Units (Optional)" Target="UNITS" Default="imperial" Mode="" Description="OPTIONAL. Default measurement units shown on load: 'imperial' (ft, mi, kt, °F) or 'metric' (m, km, km/h, °C). You can also switch units live anytime in the app under Controls -> Units." Type="Variable" Display="advanced" Required="false" Mask="false">imperial</Config>
   <Config Name="Home Ground Elevation in Meters (Optional)" Target="HOME_ELEV_M" Default="200" Mode="" Description="OPTIONAL. Ground height above sea level at your home in METERS (improves horizon elevation angles in Ceiling View and 3D Yard). How to find it: search 'elevation of [your city] in meters', or leave at the default 200." Type="Variable" Display="advanced" Required="false" Mask="false">200</Config>
   <Config Name="Home RTL-SDR Receiver URL (Optional)" Target="LOCAL_ADSB_URL" Default="" Mode="" Description="OPTIONAL — only fill in if you own a USB RTL-SDR antenna running ultrafeeder, readsb, tar1090, or PiAware. Paste your receiver's aircraft.json URL to unlock fast 2s local polling, a Local SDR HUD badge (msg/s &amp; max range), and live 5-bar RSSI signal meters. Examples: ultrafeeder/readsb: http://UNRAID-IP:8080/data/aircraft.json | tar1090: http://IP/tar1090/data/aircraft.json | PiAware: http://IP:8080/data/aircraft.json. Leave blank to use free public feeds (no hardware needed)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
