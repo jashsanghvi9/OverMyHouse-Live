@@ -757,7 +757,7 @@ canvas{{display:block;max-width:100%;max-height:100%;cursor:crosshair}}
     }}
   }});
   try {{
-    window.parent.postMessage({{ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {{ appInfo: {{ name: 'overmyhouse-radar', version: '3.1.0' }}, capabilities: {{}} }} }}, '*');
+    window.parent.postMessage({{ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {{ appInfo: {{ name: 'overmyhouse-radar', version: '3.1.1' }}, capabilities: {{}} }} }}, '*');
   }} catch (_) {{}}
   window.addEventListener('resize', draw);
   draw();

@@ -1,5 +1,5 @@
 """Overhead flights: tiny stdlib server. Caches free ADS-B feeds, serves the page, keeps the watch list."""
-import html as html_lib, itertools, json, math, os, re, signal, threading, time, uuid, urllib.parse, urllib.request, urllib.error
+import html as html_lib, ipaddress, itertools, json, math, os, re, signal, threading, time, uuid, urllib.parse, urllib.request, urllib.error
 try:
     import fcntl as _fcntl
 except ImportError:
@@ -315,7 +315,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/3.1.0 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/3.1.1 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -2988,13 +2988,124 @@ CSP = ("default-src 'none'; script-src 'self'; "
        "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 
 
+_FA_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_FA_ASCII_DIGITS_RE = re.compile(r"^[0-9]+$")
+_FA_BAD_CHARS_RE = re.compile(r"[\x00-\x1f\x7f;\s*\[\]]")
+
+
+def _valid_frame_ancestor_origin(tok: str):
+    """Validate and normalize a single http:// or https:// origin (hostname or IPv4 + optional :port).
+
+    CSP host-source syntax does not support bracketed IPv6 literals, so those are rejected.
+    Never raises on malformed input; returns None so bad tokens are dropped with a warning.
+    """
+    if not tok or _FA_BAD_CHARS_RE.search(tok):
+        return None
+    low = tok.lower()
+    if not (low.startswith("http://") or low.startswith("https://")):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(tok)
+        if parsed.scheme.lower() not in ("http", "https"):
+            return None
+        if parsed.path or parsed.query or parsed.fragment:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        netloc = parsed.netloc
+        if not netloc or "@" in netloc or "/" in netloc or "?" in netloc or "#" in netloc:
+            return None
+        port = None
+        if ":" in netloc:
+            host_raw, port_raw = netloc.rsplit(":", 1)
+            if ":" in host_raw or not _FA_ASCII_DIGITS_RE.fullmatch(port_raw):
+                return None
+            port = int(port_raw)
+        else:
+            host_raw = netloc
+        if not host_raw or len(host_raw) > 253:
+            return None
+        try:
+            ip = ipaddress.IPv4Address(host_raw)
+            host_norm = str(ip)
+        except ValueError:
+            labels = host_raw.split(".")
+            if labels[-1].isdigit() or any(not _FA_HOST_LABEL_RE.match(lbl) for lbl in labels):
+                return None
+            host_norm = host_raw.lower()
+        if port is not None and not (1 <= port <= 65535):
+            return None
+        return f"{parsed.scheme.lower()}://{host_norm}" + (f":{port}" if port is not None else "")
+    except ValueError:
+        return None
+
+
+def parse_frame_ancestors(raw: str) -> str:
+    """Parse FRAME_ANCESTORS into a safe CSP frame-ancestors value.
+
+    Accepts space- or comma-separated tokens. Allows only 'self', 'none', or
+    strictly validated http:// / https:// origins (scheme + host/IP + optional
+    :port). Invalid tokens are dropped with a warning. If 'none' is set alone,
+    returns "'none'"; otherwise always prepends 'self' (deduplicated).
+    """
+    if not raw or not str(raw).strip():
+        return "'self'"
+    tokens = [t for t in re.split(r"[ \t,]+", str(raw).strip(" \t,")) if t]
+    if not tokens:
+        return "'self'"
+    has_none = False
+    has_self = False
+    origins = []
+    seen = set()
+    for tok in tokens:
+        low = tok.lower()
+        if low == "'self'":
+            has_self = True
+            continue
+        if low == "'none'":
+            has_none = True
+            continue
+        norm = _valid_frame_ancestor_origin(tok)
+        if norm is None:
+            log(f"WARNING: FRAME_ANCESTORS ignored invalid token {repr(tok)[:80]}")
+            continue
+        if norm not in seen:
+            seen.add(norm)
+            origins.append(norm)
+    if has_none and not has_self and not origins:
+        return "'none'"
+    if has_none and (has_self or origins):
+        log("WARNING: FRAME_ANCESTORS ignored 'none' because other origins were also specified")
+    return " ".join(["'self'", *origins])
+
+
+_frame_ancestors_cache = ("", "'self'")
+
+
+def frame_ancestors_value() -> str:
+    """Resolve the active CSP frame-ancestors directive value (locked to 'self' in DEMO_MODE)."""
+    global _frame_ancestors_cache
+    if DEMO_MODE:
+        return "'self'"
+    raw = os.environ.get("FRAME_ANCESTORS", "")
+    cached_raw, cached_val = _frame_ancestors_cache
+    if raw != cached_raw:
+        cached_val = parse_frame_ancestors(raw)
+        _frame_ancestors_cache = (raw, cached_val)
+    return cached_val
+
+
+# Warm cache at import/startup so any invalid FRAME_ANCESTORS tokens are logged once on boot.
+frame_ancestors_value()
+
+
 def active_csp(cockpit_requested=False):
     """Return the tightly scoped CSP for Tail View when enabled; fall back to CSP_BASE when opted out."""
-    if tail_view_enabled():
-        return CSP
-    if not DEMO_MODE and cockpit_requested:
-        return CSP
-    return CSP_BASE
+    base = CSP if (tail_view_enabled() or (not DEMO_MODE and cockpit_requested)) else CSP_BASE
+    fa = frame_ancestors_value()
+    if fa == "'self'":
+        return base
+    return base[:-len("'self'")] + fa
 
 
 class PayloadTooLarge(Exception):

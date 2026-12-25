@@ -183,8 +183,9 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:3.1.0
+  ghcr.io/jashsanghvi9/overmyhouse-live:3.1.1
 ```
+> **Note:** Pre-built GHCR images are published as pinned version tags (e.g. `:3.1.1`) rather than `:latest` so upgrades stay intentional.
 
 ### Option C: Unraid (Community Applications)
 Install **OverMyHouse** directly from **Unraid Community Applications** (template at [`templates/overmyhouse-live.xml`](templates/overmyhouse-live.xml) and [`ca_profile.xml`](ca_profile.xml)). Set `HOME_LAT`, `HOME_LON`, and optional `HOME_AIRPORT_CODE` (e.g. `JFK`, `LHR`, `SYD`), map `/mnt/user/appdata/overmyhouse-live` → `/data` (owned by `1000:1000`), and start the container.
@@ -246,6 +247,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | `DEMO_MODE` | `0` | Set to `1` (alongside `READ_ONLY=1`) on public demo instances to show the accessible welcome `<dialog>`, persistent `Demo · NYC · read-only` corner pill, and `"Disabled in demo"` hints. Off by default for self-hosters. |
 | `PUBLIC_BASE_URL` | — | Optional public origin (e.g. `https://example.com`) used for `og:url`, `og:image`, and same-origin checks. **Behind an HTTPS proxy, set `PUBLIC_BASE_URL`, otherwise `og:url`/`og:image` use `http://`.** Ignores request headers when set. |
 | `TRUST_PROXY` | `0` | Set to `1` only if you want `og:url` / `og:image` and the same-origin write check to accept `X-Forwarded-Host` and `X-Forwarded-Proto` from a trusted reverse proxy when `PUBLIC_BASE_URL` is unset. Off by default so forged forwarded headers are ignored. |
+| `FRAME_ANCESTORS` | `'self'` | Optional space- or comma-separated `http://` / `https://` origins (hostname or IPv4 + optional `:port`; use a hostname rather than an IPv6 literal) allowed to embed OverMyHouse in an iframe (e.g. `http://homeassistant.local:8123` or `http://10.0.0.50:8123` for Home Assistant, MagicMirror, or smart TV dashboards). Defaults to `'self'` (blocks external iframes); ignored when `DEMO_MODE=1`. |
 | `MCP_ENABLED` | `0` | Opt-in (`1`) to enable the built-in Streamable HTTP MCP server at `POST /mcp` (always off in `DEMO_MODE=1`). |
 | `MCP_TOKEN` *(or `_FILE`)* | — | Optional Bearer token required on `POST /mcp` (`Authorization: Bearer <token>`). Always set when exposing `/mcp` behind a reverse proxy. Also accepts `MCP_TOKEN_FILE`. |
 | `MCP_ALLOWED_HOSTS` | — | Optional comma-separated custom hostnames (e.g. `flights.example.com`) allowed in the `Host` header on `/mcp` in addition to `localhost`, loopback, RFC1918 LAN IPs, Tailscale CGNAT/MagicDNS, `*.local`, and `PUBLIC_BASE_URL`. |

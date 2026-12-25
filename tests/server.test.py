@@ -3110,5 +3110,121 @@ class FeedFallbackBackoffTests(unittest.TestCase):
         self.assertEqual(self.flags(), (False, False, 10.0))
 
 
+class FrameAncestorsCSPTests(unittest.TestCase):
+    """FRAME_ANCESTORS env var: strict origin validation, DEMO_MODE lock, and CSP_BASE/CSP application."""
+
+    def setUp(self):
+        self._saved_demo = S.DEMO_MODE
+        self._saved_tail = S.TAIL_VIEW_ENABLED
+        self._saved_env = os.environ.get("FRAME_ANCESTORS")
+        self._saved_cache = S._frame_ancestors_cache
+        S.DEMO_MODE = False
+        os.environ.pop("FRAME_ANCESTORS", None)
+        S._frame_ancestors_cache = ("", "'self'")
+
+    def tearDown(self):
+        S.DEMO_MODE = self._saved_demo
+        S.TAIL_VIEW_ENABLED = self._saved_tail
+        if self._saved_env is None:
+            os.environ.pop("FRAME_ANCESTORS", None)
+        else:
+            os.environ["FRAME_ANCESTORS"] = self._saved_env
+        S._frame_ancestors_cache = self._saved_cache
+
+    def test_default_unset_and_blank_keep_self_on_both_csps(self):
+        for raw in ("", "   ", "\t, ,"):
+            self.assertEqual(S.parse_frame_ancestors(raw), "'self'")
+        S.TAIL_VIEW_ENABLED = False
+        self.assertEqual(S.active_csp(), S.CSP_BASE)
+        self.assertTrue(S.active_csp().endswith("frame-ancestors 'self'"))
+        S.TAIL_VIEW_ENABLED = True
+        self.assertEqual(S.active_csp(), S.CSP)
+        self.assertTrue(S.active_csp().endswith("frame-ancestors 'self'"))
+
+    def test_single_and_multiple_valid_origins_space_and_comma(self):
+        self.assertEqual(
+            S.parse_frame_ancestors("http://10.0.0.50:8123"),
+            "'self' http://10.0.0.50:8123",
+        )
+        self.assertEqual(
+            S.parse_frame_ancestors("http://10.0.0.50:8123, https://homeassistant.local:8123 https://DASHBOARD.example.com"),
+            "'self' http://10.0.0.50:8123 https://homeassistant.local:8123 https://dashboard.example.com",
+        )
+        # Deduplication and explicit 'self'
+        self.assertEqual(
+            S.parse_frame_ancestors("'self' http://10.0.0.50:8123, http://10.0.0.50:8123"),
+            "'self' http://10.0.0.50:8123",
+        )
+        # 'none' alone vs mixed
+        self.assertEqual(S.parse_frame_ancestors("'none'"), "'none'")
+        self.assertEqual(
+            S.parse_frame_ancestors("'none' http://10.0.0.50:8123"),
+            "'self' http://10.0.0.50:8123",
+        )
+
+    def test_active_csp_applies_frame_ancestors_to_both_csp_base_and_csp(self):
+        os.environ["FRAME_ANCESTORS"] = "http://10.0.0.50:8123, https://homeassistant.local:8123"
+        expected_tail = "frame-ancestors 'self' http://10.0.0.50:8123 https://homeassistant.local:8123"
+
+        S.TAIL_VIEW_ENABLED = False
+        csp_base = S.active_csp()
+        self.assertTrue(csp_base.endswith(expected_tail), csp_base)
+        self.assertNotIn("openfreemap", csp_base)
+
+        S.TAIL_VIEW_ENABLED = True
+        csp_full = S.active_csp()
+        self.assertTrue(csp_full.endswith(expected_tail), csp_full)
+        self.assertIn("openfreemap", csp_full)
+
+    def test_malicious_and_invalid_tokens_rejected(self):
+        bad_inputs = [
+            "http://10.0.0.50:8123; script-src 'unsafe-inline'",
+            "http://10.0.0.50:8123\r\nX-Injected: 1",
+            "http://10.0.0.50:8123\nX-Injected: 1",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "http://example.com/path",
+            "https://example.com/",
+            "https://example.com?a=1",
+            "https://example.com#frag",
+            "https://user:pass@example.com",
+            "*",
+            "https://*",
+            "https://*.example.com",
+            "http://10.0.0.999:8123",
+            "http://example.com:99999",
+            "http://example.com:0",
+            "http://example.com:",
+            "http://h:²",
+            "http://[fd00::1",
+            "http://fd00::1]",
+            "http://[::1]:8123",
+            "ftp://example.com",
+        ]
+        for raw in bad_inputs:
+            val = S.parse_frame_ancestors(raw)
+            self.assertEqual(val, "'self'", f"should reject {raw!r}, got {val!r}")
+            self.assertNotIn(";", val)
+            self.assertNotIn("\r", val)
+            self.assertNotIn("\n", val)
+            self.assertNotIn("*", val)
+
+        # Mixed valid + invalid keeps only the valid origin
+        mixed = "http://10.0.0.50:8123 javascript:alert(1) https://*.evil.test http://evil.test;script-src"
+        self.assertEqual(S.parse_frame_ancestors(mixed), "'self' http://10.0.0.50:8123")
+
+    def test_demo_mode_ignores_frame_ancestors(self):
+        os.environ["FRAME_ANCESTORS"] = "http://10.0.0.50:8123 https://homeassistant.local:8123"
+        S.DEMO_MODE = True
+
+        S.TAIL_VIEW_ENABLED = False
+        self.assertEqual(S.active_csp(), S.CSP_BASE)
+        self.assertTrue(S.active_csp().endswith("frame-ancestors 'self'"))
+
+        S.TAIL_VIEW_ENABLED = True
+        self.assertEqual(S.active_csp(), S.CSP)
+        self.assertTrue(S.active_csp().endswith("frame-ancestors 'self'"))
+
+
 if __name__ == "__main__":
     unittest.main()

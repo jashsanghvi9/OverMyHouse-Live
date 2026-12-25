@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:3.1.0</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:3.1.1</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
@@ -18,8 +18,12 @@ Your home coordinates stay on your server, except for map and radar tiles your b
   <TemplateURL>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/overmyhouse-live.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/icon.png</Icon>
   <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m</ExtraParams>
-  <Date>2026-12-22</Date>
+  <Date>2026-12-25</Date>
   <Changes>
+###2026-12-25###
+- v3.1.1: Added optional FRAME_ANCESTORS env var (Allowed Iframe Origins) so self-hosters can embed OverMyHouse in Home Assistant, MagicMirror, wall dashboards, or smart TV hubs while keeping 'self' as the default and DEMO_MODE=1 locked.
+- Documented pinned GHCR version tags (no :latest) so upgrades stay intentional.
+
 ###2026-12-22###
 - v3.1.0: Multiple Home Airports support (HOME_AIRPORT_CODE accepts up to 5 comma-separated IATA/ICAO codes within 60 miles of home, e.g. JFK,LGA,EWR or DFW,DAL) with per-airport runway flows, adaptive HUD filter chips, multi-hub FAA NAS alerts, tabbed TSA security wait times, destination-aware pickup countdowns, and multi-hub MCP server tools.
 - Fixed false approach tagging on parked ground aircraft and high-altitude overflying cruise jets.
@@ -61,6 +65,7 @@ Your home coordinates stay on your server, except for map and radar tiles your b
   <Config Name="Read-Only Kiosk Lock (Optional)" Target="READ_ONLY" Default="0" Mode="" Description="OPTIONAL. Set to 1 to disable all UI edits (watched flights, drive-time source, room rotation) for shared wall displays or public kiosks. Leave at 0 for normal personal use." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
   <Config Name="Public Base URL (Optional)" Target="PUBLIC_BASE_URL" Default="" Mode="" Description="OPTIONAL. Public origin (e.g. https://flights.example.com) used for og:url, og:image link previews, and same-origin write checks. Set this if you expose OverMyHouse behind a reverse proxy or Cloudflare Tunnel; ignores request headers when set." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Trust Proxy Headers (Optional)" Target="TRUST_PROXY" Default="0" Mode="" Description="OPTIONAL. Set to 1 only if behind a trusted reverse proxy and PUBLIC_BASE_URL is unset, so og:url/og:image and same-origin write checks may read X-Forwarded-Host and X-Forwarded-Proto. Leave 0 (default) to ignore forwarded headers." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="Allowed Iframe Origins (Optional)" Target="FRAME_ANCESTORS" Default="" Mode="" Description="OPTIONAL. Defaults to 'self' (blocks external iframes). Set to space-separated http:// or https:// origins to allow embedding OverMyHouse in Home Assistant, wall dashboards, MagicMirror, or smart TV hubs (e.g. http://homeassistant.local:8123 or http://10.0.0.50:8123). Ignored when DEMO_MODE=1." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Home Airport Latitude Override (Optional)" Target="HOME_AIRPORT_LAT" Default="" Mode="" Description="OPTIONAL (rarely needed). Only fill this in if your airport code is NOT in the built-in 1,150-airport catalog and you want to provide its decimal latitude manually (right-click the airport on Google Maps)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Home Airport Longitude Override (Optional)" Target="HOME_AIRPORT_LON" Default="" Mode="" Description="OPTIONAL (rarely needed). Paired with Home Airport Latitude Override above — only needed for small unlisted regional airports." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Home Airport Name Override (Optional)" Target="HOME_AIRPORT_NAME" Default="" Mode="" Description="OPTIONAL. Custom display name for your airport (example: 'London Heathrow'). Leave blank to use the built-in name from the global airport catalog." Type="Variable" Display="advanced" Required="false" Mask="false"/>

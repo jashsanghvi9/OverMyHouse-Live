@@ -4,6 +4,14 @@ All notable user-facing changes to **OverMyHouse (`OverMyHouse-Live`)** are docu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] - 2026-12-25
+
+### Added
+- **Configurable iframe embedding (`FRAME_ANCESTORS`):** Optional space- or comma-separated list of `http://` / `https://` origins (hostname or IPv4 + optional `:port`) allowed to embed OverMyHouse in an iframe (Home Assistant, MagicMirror, Unraid, or smart TV dashboards). Defaults to `'self'` (blocks external iframes), strictly validates every origin token to prevent CSP/header injection (dropping malformed tokens with a startup warning instead of crashing), supports `'none'` when set alone, and is always locked to `'self'` when `DEMO_MODE=1`. Added as an optional advanced setting in the Unraid Community Apps template.
+
+### Changed
+- **Pinned release image tags:** Documented in `README.md` that pre-built GHCR images are published as pinned version tags (e.g. `:3.1.1`) rather than `:latest` so self-hosted upgrades stay intentional, and updated the Unraid template and Docker one-liner to use pinned version tags.
+
 ## [3.1.0] - 2026-12-22
 
 ### Added
@@ -108,6 +116,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Initial public MIT release of **OverMyHouse (`OverMyHouse-Live`)**: Nocturne ATC flight radar map, Ceiling View projector mode, NWS NEXRAD weather radar, watched-flight airport pickup countdowns, Unraid Community Apps template, and hardened multi-arch (`amd64` + `arm64`) GHCR container with Sigstore provenance & SPDX SBOM attestations.
 
+[3.1.1]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.1.1
 [3.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.1.0
 [3.0.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.0.0
 [2.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v2.1.0
