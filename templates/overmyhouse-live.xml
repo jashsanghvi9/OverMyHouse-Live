@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>OverMyHouse</Name>
-  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:3.1.1</Repository>
+  <Repository>ghcr.io/jashsanghvi9/overmyhouse-live:3.1.2</Repository>
   <Registry>https://github.com/jashsanghvi9/OverMyHouse-Live/pkgs/container/overmyhouse-live</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
@@ -17,9 +17,13 @@ Your home coordinates stay on your server, except for map and radar tiles your b
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/overmyhouse-live.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/jashsanghvi9/OverMyHouse-Live/main/templates/icon.png</Icon>
-  <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m</ExtraParams>
-  <Date>2026-12-25</Date>
+  <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m --user 99:100</ExtraParams>
+  <Date>2026-12-27</Date>
   <Changes>
+###2026-12-27###
+- v3.1.2: Unraid Community Apps template now runs as nobody:users (99:100) so fresh appdata folders are writable out of the box.
+- Added optional HOME_TZ (or non-UTC TZ) home timezone support for the HUD clock and pickup timestamps, with clean fallback to browser local time.
+
 ###2026-12-25###
 - v3.1.1: Added optional FRAME_ANCESTORS env var (Allowed Iframe Origins) so self-hosters can embed OverMyHouse in Home Assistant, MagicMirror, wall dashboards, or smart TV hubs while keeping 'self' as the default and DEMO_MODE=1 locked.
 - Documented pinned GHCR version tags (no :latest) so upgrades stay intentional.
@@ -42,9 +46,9 @@ Your home coordinates stay on your server, except for map and radar tiles your b
 - Public demo hardening: Tail View is locked to a 10s refresh in DEMO_MODE, and demo airspace requests are limited to the demo area.
 - Updated README screenshots from the NYC public demo.
   </Changes>
-  <Requires>Only 4 fields below are required: WebUI Port, Appdata Directory, Home Latitude, and Home Longitude (right-click your house on Google Maps to copy latitude and longitude). Every other setting is optional and tucked under "Show more settings..." (airport code, metric units, local RTL-SDR receiver, weather radar). If container logs report a /data permission error, run: chown -R 1000:1000 /mnt/user/appdata/overmyhouse-live</Requires>
+  <Requires>Only 4 fields below are required: WebUI Port, Appdata Directory, Home Latitude, and Home Longitude (right-click your house on Google Maps to copy latitude and longitude). Every other setting is optional and tucked under "Show more settings..." (airport code, metric units, local RTL-SDR receiver, weather radar). The template runs the container as Unraid nobody:users (99:100), which matches a fresh Community Apps appdata folder. If container logs report a /data permission error, run: chown -R 99:100 /mnt/user/appdata/overmyhouse-live</Requires>
   <Config Name="WebUI Port (Required)" Target="8080" Default="8795" Mode="tcp" Description="REQUIRED. Host port used to open OverMyHouse in your browser (default: 8795 -> http://your-unraid-ip:8795). Change only if port 8795 is already used by another container." Type="Port" Display="always" Required="true" Mask="false">8795</Config>
-  <Config Name="Appdata Directory (Required)" Target="/data" Default="/mnt/user/appdata/overmyhouse-live" Mode="rw" Description="REQUIRED. Unraid folder where OverMyHouse saves your watched flights, room rotation, and route/owner/satellite caches so they survive restarts. The container runs as uid:gid 1000:1000 — if logs mention permission denied, run: chown -R 1000:1000 /mnt/user/appdata/overmyhouse-live" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/overmyhouse-live</Config>
+  <Config Name="Appdata Directory (Required)" Target="/data" Default="/mnt/user/appdata/overmyhouse-live" Mode="rw" Description="REQUIRED. Unraid folder where OverMyHouse saves your watched flights, room rotation, and route/owner/satellite caches so they survive restarts. The template runs the container as uid:gid 99:100 (Unraid nobody:users) — if logs mention permission denied, run: chown -R 99:100 /mnt/user/appdata/overmyhouse-live" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/overmyhouse-live</Config>
   <Config Name="Home Latitude (Required)" Target="HOME_LAT" Default="" Mode="" Description="REQUIRED. Your home latitude in decimal degrees (example: 40.7128). How to find it: open Google Maps or OpenStreetMap, right-click your house (or neighborhood), click the coordinates to copy, and paste the FIRST number here (positive = North, negative = South). Stays on your server; rounded to ~10 km when querying public feeds." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="Home Longitude (Required)" Target="HOME_LON" Default="" Mode="" Description="REQUIRED. Your home longitude in decimal degrees (example: -74.0060). How to find it: right-click your house on Google Maps, copy the coordinates, and paste the SECOND number here (negative = West, positive = East). Stays on your server; rounded to ~10 km when querying public feeds." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="Home Airport Code(s) (Optional)" Target="HOME_AIRPORT_CODE" Default="" Mode="" Description="OPTIONAL. Enables landing runway flow, FAA alerts, TSA wait times, and 'Leave by' pickup ETAs. Enter a single 3-letter IATA / 4-letter ICAO code (e.g. JFK, LHR, ORD, HND, SYD) OR a comma-separated list of up to 5 local-metro airports within 60 miles of home (e.g. JFK,LGA,EWR or DFW,DAL) — automatically fills coordinates, airport name, and runway heading for 1,150+ global airports. Leave blank for pure overhead home/sky tracking." Type="Variable" Display="advanced" Required="false" Mask="false"/>

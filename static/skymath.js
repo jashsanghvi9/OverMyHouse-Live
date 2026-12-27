@@ -383,10 +383,32 @@
     return { lines, markers, leg, destCode };
   }
 
+  function formatClockTime(date, tz, opts) {
+    const d = date instanceof Date ? date : new Date(date);
+    if (!Number.isFinite(d.getTime())) return '';
+    const base = opts || { hour: '2-digit', minute: '2-digit', second: '2-digit' };
+    if (tz && typeof tz === 'string') {
+      try {
+        const browserTz = typeof Intl !== 'undefined' && Intl.DateTimeFormat
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone : null;
+        const showZone = Boolean(base.showZoneIfDifferent && browserTz && browserTz !== tz);
+        const fmtOpts = { ...base, timeZone: tz };
+        delete fmtOpts.showZoneIfDifferent;
+        if (showZone) fmtOpts.timeZoneName = 'short';
+        return d.toLocaleTimeString([], fmtOpts);
+      } catch (_) {
+        // Unsupported/invalid IANA timezone -> fall back to browser local time
+      }
+    }
+    const fallbackOpts = { ...base };
+    delete fallbackOpts.showZoneIfDifferent;
+    return d.toLocaleTimeString([], fallbackOpts);
+  }
+
   const api = {
     azel, project, advance, extrapolate, ecef, orientationToLook, altColor, greatCircle, FT,
     MI_TO_KM, KT_TO_KMH, normUnits, fmtDist, fmtDistCompact, fmtAlt, fmtSpeed, fmtSpeedSecondary,
-    fmtVRate, fmtTemp, rangeRingSteps,
+    fmtVRate, fmtTemp, rangeRingSteps, formatClockTime,
     activeLeg, fullPathPlan, isRoundTrip,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SkyMath = api;

@@ -29,7 +29,7 @@ Save as `docker-compose.demo.yml` (contains no secrets — attach only your reve
 ```yaml
 services:
   overmyhouse-demo:
-    image: ghcr.io/jashsanghvi9/overmyhouse-live:3.1.1
+    image: ghcr.io/jashsanghvi9/overmyhouse-live:3.1.2
     container_name: overmyhouse-demo
     restart: unless-stopped
     user: "1000:1000"
@@ -50,6 +50,7 @@ services:
       HOME_LON: "-74.0060"
       HOME_ELEV_M: "10"
       HOME_AIRPORT_CODE: "JFK"
+      HOME_TZ: "America/New_York"
       READ_ONLY: "1"
       DEMO_MODE: "1"
       PUBLIC_BASE_URL: "https://overmyhouse.example.com"

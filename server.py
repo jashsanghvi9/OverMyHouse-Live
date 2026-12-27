@@ -4,6 +4,12 @@ try:
     import fcntl as _fcntl
 except ImportError:
     _fcntl = None
+try:
+    from zoneinfo import ZoneInfo as _ZoneInfo, ZoneInfoNotFoundError as _ZoneInfoNotFoundError, available_timezones as _available_timezones
+except ImportError:
+    _ZoneInfo = None
+    _ZoneInfoNotFoundError = KeyError
+    _available_timezones = lambda: set()
 import airspace as airspace_lib, airport_wait as airport_wait_lib, dfw_flow, http_pool, mcp_server as mcp_lib, owners as owners_lib, routes as routes_lib, satellites as satellites_lib, weather_alerts as weather_alerts_lib
 from collections import deque
 from contextlib import contextmanager
@@ -149,6 +155,51 @@ def _require_coord(name):
 HOME_LAT = _require_coord("HOME_LAT")
 HOME_LON = _require_coord("HOME_LON")
 HOME_ELEV_M = float(os.environ.get("HOME_ELEV_M", "200"))
+
+_IANA_TZ_RE = re.compile(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+){0,2}$")
+_GENERIC_UTC_TZS = frozenset({"utc", "etc/utc", "gmt", "etc/gmt", "etc/gmt+0", "etc/gmt-0", "gmt0", "z"})
+_HAS_TZDATA = None
+
+
+def _validate_iana_tz(raw):
+    """Return a validated IANA timezone string, or None if invalid (never raises)."""
+    global _HAS_TZDATA
+    s = (raw or "").strip()
+    if not s or len(s) > 64 or not _IANA_TZ_RE.fullmatch(s):
+        return None
+    if _ZoneInfo is not None:
+        if _HAS_TZDATA is None:
+            try:
+                _HAS_TZDATA = bool(_available_timezones())
+            except Exception:
+                _HAS_TZDATA = False
+        if _HAS_TZDATA:
+            try:
+                _ZoneInfo(s)
+            except (_ZoneInfoNotFoundError, ValueError, KeyError):
+                return None
+    return s
+
+
+def resolve_home_timezone(env=None):
+    """Resolve the home IANA timezone from explicit HOME_TZ or non-UTC TZ, else None (browser local time)."""
+    src = os.environ if env is None else env
+    raw_home = (src.get("HOME_TZ") or "").strip()
+    if raw_home:
+        valid = _validate_iana_tz(raw_home)
+        if valid:
+            return valid
+        log(f"WARNING: HOME_TZ ignored invalid timezone {repr(raw_home)[:64]}")
+    raw_tz = (src.get("TZ") or "").strip()
+    if raw_tz and raw_tz.lower() not in _GENERIC_UTC_TZS:
+        valid = _validate_iana_tz(raw_tz)
+        if valid:
+            return valid
+        log(f"WARNING: TZ ignored invalid timezone {repr(raw_tz)[:64]}")
+    return None
+
+
+HOME_TZ = resolve_home_timezone(os.environ)
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
 LOCAL_ADSB_URL = os.environ.get("LOCAL_ADSB_URL", "").strip()
@@ -315,7 +366,7 @@ HA_URL = os.environ.get("HA_URL", "")
 HA_TOKEN = read_secret_env("HA_TOKEN")
 METAR_STATIONS = [s.strip().upper() for s in os.environ.get("METAR_STATIONS", "").split(",") if re.fullmatch(r"[A-Za-z0-9]{3,5}", s.strip())]
 SSE_MAX_CLIENTS = int(os.environ.get("SSE_MAX_CLIENTS", "16"))
-UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/3.1.1 (self-hosted home sky observatory)").strip()
+UA = os.environ.get("APP_USER_AGENT", "overmyhouse-live/3.1.2 (self-hosted home sky observatory)").strip()
 DFW_LAT, DFW_LON = dfw_flow.DFW_LAT, dfw_flow.DFW_LON
 NM_PER_MI = 0.868976
 
@@ -2721,7 +2772,8 @@ def get_rainviewer_radar(now=None, get=None):
 def build_meta():
     maybe_refresh_wx()
     return {
-        "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
+        "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M, "tz": HOME_TZ},
+        "home_tz": HOME_TZ,
         "hub": HUB,
         "hubs": HUBS,
         "read_only": bool(READ_ONLY or DEMO_MODE),
@@ -2836,7 +2888,8 @@ def build_state(compact=False):
                                 app_hub=rt_to if (app["landing_dfw"] or app["toward_dfw"]) else None)
             out.append(item_out)
         state = {
-            "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M},
+            "home": {"lat": HOME_LAT, "lon": HOME_LON, "elev_m": HOME_ELEV_M, "tz": HOME_TZ},
+            "home_tz": HOME_TZ,
             "hub": HUB, "hubs": HUBS, "read_only": bool(READ_ONLY or DEMO_MODE), "demo_mode": DEMO_MODE, "units": UNITS,
             "settings": settings, "drive": drive_public(pref),
             "dfw_flow": dfw_flow_state,

@@ -105,3 +105,15 @@ const metRings = M.rangeRingSteps(25, 'metric');
 assert.deepStrictEqual(metRings.inner.map((x) => x.label), ['10 km', '20 km', '30 km']);
 assert.strictEqual(metRings.outer.label, '40 km');
 console.log('ALL UNIT CONVERSION CHECKS PASSED');
+
+// Home timezone clock formatting (fixed winter UTC instant: 2026-12-27T07:25:03Z -> 02:25:03 AM EST / 01:25:03 AM CST)
+const sampleDate = new Date('2026-12-27T07:25:03Z');
+const nycTime = M.formatClockTime(sampleDate, 'America/New_York', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const chiTime = M.formatClockTime(sampleDate, 'America/Chicago', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+assert.strictEqual(nycTime, '02:25:03', `expected NYC 02:25:03, got ${nycTime}`);
+assert.strictEqual(chiTime, '01:25:03', `expected Chicago 01:25:03, got ${chiTime}`);
+// Missing or invalid timezone falls back cleanly to browser local time without throwing
+assert.ok(M.formatClockTime(sampleDate, null).length >= 5);
+assert.ok(M.formatClockTime(sampleDate, 'Invalid/Zone_Name').length >= 5);
+assert.strictEqual(M.formatClockTime(NaN, 'America/New_York'), '');
+console.log('ALL CLOCK TIMEZONE CHECKS PASSED');

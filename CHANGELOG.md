@@ -4,6 +4,15 @@ All notable user-facing changes to **OverMyHouse (`OverMyHouse-Live`)** are docu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.2] - 2026-12-27
+
+### Added
+- **Home timezone support (`HOME_TZ` / `TZ`):** Exposes the configured home IANA timezone (`home_tz` and `home.tz`) in `/api/state` and `/api/meta` (reading `HOME_TZ`, then non-UTC `TZ`, falling back cleanly to browser local time when unset) and renders the HUD clock (with a short zone suffix such as `EST` when it differs from the viewer's browser timezone) and pickup/drive timestamps in that timezone.
+
+### Fixed
+- **Unraid Community Apps permissions:** Runs the Unraid Community Apps template as `nobody:users` (`--user 99:100` in `<ExtraParams>`) so fresh Unraid appdata folders are immediately writable without manual `chown`, while keeping `uid 1000` in `Dockerfile` for standard Docker/Compose installs.
+- **Pinned-tag publish safety:** Removed the `:latest` fallback when publishing without `--tag` and added a full-export fail-closed guard against `:latest` / `:X.Y.Z` image references.
+
 ## [3.1.1] - 2026-12-25
 
 ### Added
@@ -116,6 +125,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Initial public MIT release of **OverMyHouse (`OverMyHouse-Live`)**: Nocturne ATC flight radar map, Ceiling View projector mode, NWS NEXRAD weather radar, watched-flight airport pickup countdowns, Unraid Community Apps template, and hardened multi-arch (`amd64` + `arm64`) GHCR container with Sigstore provenance & SPDX SBOM attestations.
 
+[3.1.2]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.1.2
 [3.1.1]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.1.1
 [3.1.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.1.0
 [3.0.0]: https://github.com/jashsanghvi9/OverMyHouse-Live/releases/tag/v3.0.0

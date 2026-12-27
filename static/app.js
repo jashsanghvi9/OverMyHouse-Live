@@ -624,6 +624,7 @@ function setRadar(on, save) {
 $('toggle-radar').addEventListener('click', () => setRadar(!radarOn, true));
 
 function render(d) {
+  syncHomeTz(d);
   const labelByHex = new Map(d.watched.filter((w) => w.hex).map((w) => [w.hex, w.label || w.query]));
   const seen = new Set();
   const now = performance.now();
@@ -1485,7 +1486,7 @@ function renderDrive(dr) {
   if (el._html !== html) { el.innerHTML = html; el._html = html; }
 }
 
-const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const clock = (epoch) => SkyMath.formatClockTime(epoch * 1000, homeTz, { hour: 'numeric', minute: '2-digit' });
 function leaveLine(w, dr) {
   if (w.leave_by == null) {
     return w.drive_note ? `<p class="card-meta">${esc(w.drive_note)}</p>` : '';
@@ -1731,6 +1732,7 @@ async function fetchMeta() {
     const r = await fetch('api/meta', { cache: 'no-store' });
     if (!r.ok) return;
     metaCache = await r.json();
+    syncHomeTz(metaCache);
     const isRo = Boolean(metaCache.read_only);
     const isDemo = Boolean(metaCache.demo_mode || demoModal);
     document.body.classList.toggle('read-only', isRo);
@@ -1973,10 +1975,22 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// live HUD clock + "updated Ns ago"
+// live HUD clock + "updated Ns ago" (renders in the configured home timezone when known)
+let homeTz = null;
+function syncHomeTz(d) {
+  const tz = d && (d.home_tz || (d.home && d.home.tz));
+  if (tz && tz !== homeTz) {
+    homeTz = tz;
+    tickClock();
+  }
+}
 function tickClock() {
   const clk = $('hud-clock');
-  if (clk) clk.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  if (clk) {
+    clk.textContent = SkyMath.formatClockTime(new Date(), homeTz, {
+      hour: '2-digit', minute: '2-digit', second: '2-digit', showZoneIfDifferent: true,
+    });
+  }
   if (!lastState) return;
   const s = Math.max(0, Math.round((lastState.age_s || 0) + (performance.now() - recvAt) / 1000));
   $('ago').textContent = `updated ${s}s ago`;

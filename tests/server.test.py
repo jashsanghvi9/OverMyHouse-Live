@@ -3226,5 +3226,41 @@ class FrameAncestorsCSPTests(unittest.TestCase):
         self.assertTrue(S.active_csp().endswith("frame-ancestors 'self'"))
 
 
+class HomeTimezoneTests(unittest.TestCase):
+    """Home IANA timezone resolution from HOME_TZ / non-UTC TZ (else None -> browser local time), exposed in /api/state and /api/meta."""
+
+    def test_env_precedence_and_browser_fallback(self):
+        # Unset or generic container TZ=UTC returns None so the browser uses its own local time
+        self.assertIsNone(S.resolve_home_timezone({}))
+        self.assertIsNone(S.resolve_home_timezone({"TZ": "UTC"}))
+        self.assertIsNone(S.resolve_home_timezone({"TZ": "Etc/UTC"}))
+        self.assertIsNone(S.resolve_home_timezone({"TZ": "GMT"}))
+        # Explicit non-UTC TZ is used
+        self.assertEqual(S.resolve_home_timezone({"TZ": "America/New_York"}), "America/New_York")
+        self.assertEqual(S.resolve_home_timezone({"TZ": "America/Chicago"}), "America/Chicago")
+        # Explicit HOME_TZ wins over TZ (including explicit UTC)
+        self.assertEqual(
+            S.resolve_home_timezone({"TZ": "America/Chicago", "HOME_TZ": "America/New_York"}),
+            "America/New_York",
+        )
+        self.assertEqual(S.resolve_home_timezone({"HOME_TZ": "UTC"}), "UTC")
+        # Invalid HOME_TZ falls back to valid TZ, and invalid both return None without crashing
+        self.assertEqual(
+            S.resolve_home_timezone({"HOME_TZ": "Not/A_Real_Zone;bad", "TZ": "America/New_York"}),
+            "America/New_York",
+        )
+        self.assertIsNone(
+            S.resolve_home_timezone({"HOME_TZ": "Not/A_Real_Zone;bad", "TZ": "Also/Invalid"})
+        )
+
+    def test_meta_and_state_expose_home_tz(self):
+        meta = S.build_meta()
+        self.assertEqual(meta["home_tz"], S.HOME_TZ)
+        self.assertEqual(meta["home"]["tz"], S.HOME_TZ)
+        st = S.build_state(compact=True)
+        self.assertEqual(st["home_tz"], S.HOME_TZ)
+        self.assertEqual(st["home"]["tz"], S.HOME_TZ)
+
+
 if __name__ == "__main__":
     unittest.main()

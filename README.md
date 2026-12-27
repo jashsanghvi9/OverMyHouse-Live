@@ -183,12 +183,12 @@ docker run -d --name overmyhouse --restart unless-stopped \
   -e HOME_AIRPORT_CODE=JFK \
   -v ./data:/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 100m \
-  ghcr.io/jashsanghvi9/overmyhouse-live:3.1.1
+  ghcr.io/jashsanghvi9/overmyhouse-live:3.1.2
 ```
-> **Note:** Pre-built GHCR images are published as pinned version tags (e.g. `:3.1.1`) rather than `:latest` so upgrades stay intentional.
+> **Note:** Pre-built GHCR images are published as pinned version tags (e.g. `:3.1.2`) rather than `:latest` so upgrades stay intentional.
 
 ### Option C: Unraid (Community Applications)
-Install **OverMyHouse** directly from **Unraid Community Applications** (template at [`templates/overmyhouse-live.xml`](templates/overmyhouse-live.xml) and [`ca_profile.xml`](ca_profile.xml)). Set `HOME_LAT`, `HOME_LON`, and optional `HOME_AIRPORT_CODE` (e.g. `JFK`, `LHR`, `SYD`), map `/mnt/user/appdata/overmyhouse-live` → `/data` (owned by `1000:1000`), and start the container.
+Install **OverMyHouse** directly from **Unraid Community Applications** (template at [`templates/overmyhouse-live.xml`](templates/overmyhouse-live.xml) and [`ca_profile.xml`](ca_profile.xml)). Set `HOME_LAT`, `HOME_LON`, and optional `HOME_AIRPORT_CODE` (e.g. `JFK`, `LHR`, `SYD`), map `/mnt/user/appdata/overmyhouse-live` → `/data` (the template runs as Unraid `nobody:users`, `99:100`, so a fresh appdata folder is writable), and start the container.
 
 ### Option D: Local Python (No Docker Needed)
 Requires Python 3.10+ (stdlib only — zero `pip install`):
@@ -227,6 +227,7 @@ See [`.env.example`](.env.example) for a copy-paste template.
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `HOME_LAT`, `HOME_LON` | *(required)* | Your home latitude and longitude (decimal degrees). |
+| `HOME_TZ` | *(browser)* | Optional IANA timezone for the HUD clock and pickup times (e.g. `America/New_York`, recommended on remote/public demo instances). Falls back to a non-UTC `TZ`, or the viewer's browser local time when unset. |
 | `HOME_ELEV_M` | `200` | Home ground elevation in meters (improves Ceiling View & 3D Yard horizon angles). |
 | `HOME_AIRPORT_CODE` | *(optional)* | IATA or ICAO code of your home airport — or a **comma-separated list of up to 5 local-metro airports within 60 miles of home** (e.g. `JFK,LGA,EWR`, `DFW,DAL`, `LHR,LGW`). Auto-fills coordinates, name, and runway heading for **1,150+ global airports**, or set `none` / leave blank for pure home mode. |
 | `HOME_AIRPORT_LAT`, `HOME_AIRPORT_LON` | *(auto)* | Optional coordinate overrides (only needed for small unlisted regional fields). |
